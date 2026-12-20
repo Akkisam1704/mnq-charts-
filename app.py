@@ -407,7 +407,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v27</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v30</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -424,6 +424,9 @@ main{display:flex;height:calc(100vh - 78px)}
 #bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 #list .dh{padding:8px 12px;background:#10151f;color:#aab2c5;font-size:12px;border-bottom:1px solid #232938;position:sticky;top:0}
 #chart{overflow:hidden;width:100%}
+.wc{display:inline-block;margin:2px 5px 2px 0;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid;white-space:nowrap}.wc b{font-weight:600;margin-left:4px}.wc.strong{background:rgba(38,166,154,.38);border-color:#26a69a}.wc.good{background:rgba(38,166,154,.14);border-color:#2f7d75}.wc.poor{background:rgba(239,83,80,.22);border-color:#ef5350}
+.sb{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid;white-space:nowrap}.sb.ce{background:rgba(38,166,154,.38);border-color:#26a69a}.sb.pe{background:rgba(38,166,154,.18);border-color:#2f7d75}.sb.qe{border-color:#2f7d75;color:#9fd9d2}.sb.cl{background:rgba(239,83,80,.3);border-color:#ef5350}.sb.pl{background:rgba(239,83,80,.15);border-color:#a84341}.sb.ql{border-color:#a84341;color:#f0a3a1}.sb.ne{border-color:#2a3142;color:#8b93a7}
+.pin{width:78px;background:#0f1218;color:#dde1ea;border:1px solid #2a3142;border-radius:6px;padding:6px 8px;font:inherit}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}.chip.off{background:#0f1218}
 header#top{display:flex;align-items:center;gap:18px;padding:0 20px;height:60px;background:linear-gradient(90deg,#141821,#181d2e);border-bottom:1px solid #232938;position:sticky;top:0;z-index:40}
 .brand{display:flex;align-items:center;gap:10px;font-size:16px}#nav{display:flex;gap:6px}
@@ -470,7 +473,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v27</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v30</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -480,6 +483,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <label>Candle colours<select id="cpre"></select></label>
 <div style="display:flex;gap:14px"><label>Up<input id="cup" type="color"></label><label>Down<input id="cdn" type="color"></label></div>
 <label>PNG size<select id="psz"><option value="1600x900">Large 1600x900</option><option value="1920x1080" selected>Extra large 1920x1080</option><option value="2560x1440">Huge 2560x1440</option></select></label>
+<label>Trading window after each open<select id="winlen" onchange="winLenChange(this.value)"><option value="120">2 hours</option><option value="150" selected>2.5 hours</option><option value="180">3 hours</option></select></label>
 <button type="button" onclick="testTS()">Test TopstepX connection</button><div id="tsres" class="mu" style="line-height:1.5"></div>
 </div>
 <main><div id="left"><div id="flt"></div><div id="list"><div class="it">Enter login, then choose your CSV.</div></div></div>
@@ -610,7 +614,7 @@ function gotoDay(d){flt.day=d;renderList();const v=view();if(v.length)show(v[0])
 function stats(v){const a=v.map(i=>trades[i]),nt=a.map(net),W=nt.filter(x=>x>0),L=nt.filter(x=>x<0),sm=x=>x.reduce((p,q)=>p+q,0),bd={},bt={},bs={},bh={},nyH=t=>{const o=off('America/New_York',t.et*1000);return new Date((t.et+o)*1000).getUTCHours()};
  a.forEach(t=>{const z=+t.size||1,hr=nyH(t);for(const [M,k] of [[bd,t.day],[bt,bucket(t)],[bs,z],[bh,hr+'|'+z]]){const o=M[k]??={n:0,w:0,s:0};o.n++;o.s+=net(t);if(net(t)>0){o.w++;o.sw=(o.sw||0)+net(t)}else if(net(t)<0){o.l=(o.l||0)+1;o.sl=(o.sl||0)+net(t)}}});
  return {n:a.length,net:sm(nt),wr:a.length?W.length/a.length:0,aw:W.length?sm(W)/W.length:0,al:L.length?sm(L)/L.length:0,pf:L.length?sm(W)/Math.abs(sm(L)):NaN,byDay:bd,byT:bt,bySize:bs,byHS:bh}}
-let reviews={},jrInit=false,jrRange='auto';const jrOpen=new Set(),med=a=>{if(!a.length)return 0;const q=[...a].sort((x,y)=>x-y),m=q.length>>1;return q.length%2?q[m]:(q[m-1]+q[m])/2},dayTrades=d=>trades.filter(t=>t.day==d).sort((a,b)=>a.et-b.et);
+let reviews={},jrInit=false,jrRange='auto',jrWin=true;const jrOpen=new Set(),med=a=>{if(!a.length)return 0;const q=[...a].sort((x,y)=>x-y),m=q.length>>1;return q.length%2?q[m]:(q[m-1]+q[m])/2},dayTrades=d=>trades.filter(t=>t.day==d).sort((a,b)=>a.et-b.et);
 function nyStr(sec){const o=off('America/New_York',sec*1000),d=new Date((sec+o)*1000);return String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0')}
 function analyzeDay(d){const T=dayTrades(d),n=T.length;if(!n)return null;
  const P=T.map(net),sz=T.map(t=>+t.size||1),sm=x=>x.reduce((p,q)=>p+q,0),avg=x=>x.length?sm(x)/x.length:0,W=P.filter(x=>x>0),Lo=P.filter(x=>x<0),gw=sm(W),gl=sm(Lo),aW=avg(W),aL=avg(Lo),
@@ -640,6 +644,7 @@ async function syncReviews(){try{const r=await(await fetch('/api/review_all',{me
  if($('jr').style.display=='block')renderJournal();else if(curView=='dash')renderDash(true)}catch(e){}}
 const saveRev=d=>fetch('/api/review_save',{method:'POST',body:JSON.stringify({csv:csvName,day:d,review:reviews[d]})});
 function setJrRange(v){jrRange=v;renderJournal()}
+function setJrWin(){jrWin=!jrWin;renderJournal()}
 function dayPng(d){const svg=document.querySelector('#dc-'+d+' svg');if(!svg)return;const w=+svg.dataset.w*2,h=+svg.dataset.h*2,cl=svg.cloneNode(true);cl.setAttribute('width',w);cl.setAttribute('height',h);
  const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(img,0,0,w,h);nS=nR=0;save('day_'+d+'_pnl_by_session.png',c.toDataURL('image/png')).then(()=>st('Saved'+(nR?' (replaced old file)':'')+': '+lastFile)).catch(e=>{st(e.message,1);toast(e.message)})};
  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(cl))}
@@ -668,7 +673,7 @@ async function savePasted(d){const e=$('pr-'+d),t=((e&&e.value)||'').trim(),r=re
  r.ai=t;r.aiFp=r.fp;r.aiAt=Date.now();r.aiModel='Claude chat (pasted by you)';await saveRev(d);jrOpen.add(d);renderJournal();toast('Review saved for '+dlab(d))}
 function jrBody(d,r){const g=(a,b,c)=>`<div class="c2"><span class="mu">${a}</span><b class="${c||''}" style="font-size:17px">${b}</b></div>`,pf=r.pf==null?'-':r.pf.toFixed(2),stale=r.ai&&r.aiFp!=r.fp,pc=r.checks.filter(c=>c.ok).length;
  return `<div class="cg">${g('Net',usd(r.net),r.net>=0?'w':'l')}${g('Win rate',(r.wr*100).toFixed(0)+'%')}${g('Profit factor',pf)}${g('Avg win / avg loss',usd(r.aW)+' / '+usd(r.aL))}${g('Best / worst trade',usd(r.best)+' / '+usd(r.worst))}${g('Max drawdown in the day',usd(-r.dd),'l')}${g('Longest losing streak',r.mr)}${g('Size avg / max',r.avgSz.toFixed(1)+' / '+r.maxSz)}</div>
- <div class="c2" id="dc-${d}" style="margin:12px 0;padding:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><b>${dlab(d)}: P&amp;L through the day, by session</b><button onclick="dayPng('${d}')">Save this chart as PNG</button></div><div style="max-width:1100px">${sessionSvg(dayTrades(d),{rg:jrRange,lay:'stack',dots:true,dsel:d,cmpct:true})}</div></div>
+ <div class="c2" id="dc-${d}" style="margin:12px 0;padding:12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><b>${dlab(d)}: P&amp;L through the day, by session</b><button onclick="dayPng('${d}')">Save this chart as PNG</button></div><div style="max-width:1100px">${sessionSvg(dayTrades(d),{rg:jrRange,lay:'stack',dots:true,dsel:d,cmpct:true,win:jrWin})}</div></div>
  <div class="mu" style="margin:6px 0">Discipline checks: ${pc} of ${r.checks.length} passed</div>${r.checks.map(c=>`<div class="ck"><b class="${c.ok?'w':'l'}">${c.ok?'PASS':'CHECK'}</b><span style="flex:1">${esc(c.label)}<br><span class="mu">${esc(c.detail)}</span></span></div>`).join('')}
  ${r.ins.length?`<div class="mu" style="margin:12px 0 4px">Observations</div><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6">${r.ins.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
  <div class="c2" style="padding:0;margin-top:12px;overflow-x:auto"><table class="tb"><tr><th>Session (NY)</th><th>Trades</th><th>Win rate</th><th>Profit factor</th><th>Net</th></tr>${TB.filter(b=>r.sess[b].n).map(b=>{const q=r.sess[b];return `<tr><td>${b}</td><td>${q.n}</td><td>${(q.w/q.n*100).toFixed(0)}%</td><td>${pfS(q)}</td><td class="${q.s>=0?'w':'l'}">${usd(q.s)}</td></tr>`}).join('')}</table></div>
@@ -680,10 +685,10 @@ function jrBody(d,r){const g=(a,b,c)=>`<div class="c2"><span class="mu">${a}</sp
  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button onclick="copyPacket('${d}')">Copy day for Claude</button><button onclick="savePasted('${d}')">Save pasted review</button></div><div id="cpm-${d}" class="mu" style="margin-top:8px"></div></div>`}
 function renderJournal(){const ds=Object.keys(reviews).sort().reverse();if(!ds.length){$('jr').innerHTML='<div class="mu" style="padding:12px">Load a trade CSV first. A log is created automatically for each trading day.</div>';return}
  if(!jrInit){jrOpen.add(ds[0]);jrInit=true}
- $('jr').innerHTML=`<h2 style="margin:0">Daily log</h2><div class="mu" style="margin:4px 0 12px">${ds.length} trading days | total net ${usd(ds.reduce((a,d)=>a+reviews[d].net,0))} | created automatically from your uploads and saved online | <b style="color:${aiOn&&aiOn.key?'#26a69a':'#ef5350'}">AI review: ${aiOn==null?'checking...':aiOn.key?'ready':'not set up (add ANTHROPIC_API_KEY in Render, Environment)'}</b></div>${jrStrip(ds)}<div style="display:flex;gap:8px;align-items:center;margin:0 0 12px;flex-wrap:wrap"><span class="mu">Day chart range:</span><span class="chip ${jrRange=='auto'?'on':''}" onclick="setJrRange('auto')">Zoom to my trades</span><span class="chip ${jrRange=='full'?'on':''}" onclick="setJrRange('full')">Full trading day</span></div>`+
+ $('jr').innerHTML=`<h2 style="margin:0">Daily log</h2><div class="mu" style="margin:4px 0 12px">${ds.length} trading days | total net ${usd(ds.reduce((a,d)=>a+reviews[d].net,0))} | created automatically from your uploads and saved online | <b style="color:${aiOn&&aiOn.key?'#26a69a':'#ef5350'}">AI review: ${aiOn==null?'checking...':aiOn.key?'ready':'not set up (add ANTHROPIC_API_KEY in Render, Environment)'}</b></div>${jrStrip(ds)}<div style="display:flex;gap:8px;align-items:center;margin:0 0 12px;flex-wrap:wrap"><span class="mu">Day chart range:</span><span class="chip ${jrRange=='auto'?'on':''}" onclick="setJrRange('auto')">Zoom to my trades</span><span class="chip ${jrRange=='full'?'on':''}" onclick="setJrRange('full')">Full trading day</span><span class="chip ${jrWin?'on':''}" style="margin-left:10px" onclick="setJrWin()">Trading windows: London and NY open +${WINLEN()/60}h</span></div>`+
  ds.map(d=>{const r=reviews[d],pc=r.checks.filter(c=>c.ok).length;return `<details class="rv" id="jd-${d}" ${jrOpen.has(d)?'open':''} ontoggle="toggleJ('${d}',this.open)"><summary><b style="min-width:150px">${dlab(d)}</b><b class="${r.net>=0?'w':'l'}" style="min-width:90px;font-size:16px">${usd(r.net)}</b>${spark(d)}<span class="mu">${r.n} trades | ${r.w}W ${r.l}L | ${Math.round(r.avgSz*r.n)} contracts | win ${(r.wr*100).toFixed(0)}% | PF ${r.pf==null?'-':r.pf.toFixed(2)} | checks ${pc}/${r.checks.length}</span>${r.ai?'<span class="chip on">AI review</span>':''}${r.mine?'<span class="chip">my note</span>':''}</summary><div class="rb">${jrBody(d,r)}</div></details>`}).join('')}
 async function showJournal(){syncNote();setView('daily');$('jr').innerHTML='<div class="mu" style="padding:12px">Building the daily log...</div>';await syncReviews();renderJournal();try{aiOn=await(await fetch('/api/ai_status',{method:'POST',body:'{}'})).json();renderJournal()}catch(e){}st('Daily log | one entry per trading day, saved online')}
-let cmp={data:null,sel:null,range:'all',loading:false,err:''};
+let cmp={data:null,sel:null,range:'all',loading:false,err:'',sess:'all',sort:'acct',min:0,win:30};
 const ACC_COL=['#4c8dff','#ffb74d','#26a69a','#ef5350','#b388ff','#4dd0e1','#f06292','#aed581'],SES=[['Overnight','Asia/London','Overnight / Asia / London'],['NY open','','NY open'],['Midday','','Midday'],['NY afternoon','','NY afternoon'],['All day','','All day']];
 function parseOnly(text){const sv=[trades,days,tznote,cache],tz=$('logtz').value;let out=null;try{load(text);out=trades}catch(e){out=null}finally{[trades,days,tznote,cache]=sv;$('logtz').value=tz}return out}
 function acctNames(){return Object.keys(cmp.data||{}).sort()}
@@ -714,6 +719,17 @@ function gbars(names,ST,kind){const VW=1100,VH=310,L=56,R=52,T=22,B=62,PW=VW-L-R
     (tk!=null&&tk<=mx?`<line x1="${(bx+1.5).toFixed(1)}" x2="${(bx+bw-1.5).toFixed(1)}" y1="${Y(tk).toFixed(1)}" y2="${Y(tk).toFixed(1)}" stroke="#fff" stroke-width="2.2"/>`:'')+`<title>${esc(tip)}</title></g>`});
   g+=`<text x="${(gx+gw/2).toFixed(1)}" y="${VH-38}" font-size="12" fill="#c3cada" text-anchor="middle">${s[0]}</text>`+(s[1]?`<text x="${(gx+gw/2).toFixed(1)}" y="${VH-23}" font-size="12" fill="#c3cada" text-anchor="middle">${s[1]}</text>`:'')});
  return `<svg viewBox="0 0 ${VW} ${VH}" width="100%" style="display:block">${g}</svg>`}
+function setCmp(k,v){cmp[k]=(k=='min'||k=='win')?+v:v;renderAccts()}
+const hm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+function winStats(names,keep,wm){const dsp=$('disptz').value,out={};
+ names.forEach(a=>{const o=out[a]={};cmp.data[a].forEach(t=>{if(!keep.has(t.day))return;const of=off(dsp,t.et*1000),d=new Date((t.et+of)*1000),w=Math.floor((d.getUTCHours()*60+d.getUTCMinutes())/wm)*wm,v=net(t);
+  for(const s of [bucket(t),'All day']){const x=((o[s]??={})[w]??={n:0,w:0,sw:0,sl:0,s:0,days:{}});x.n++;x.s+=v;x.days[t.day]=(x.days[t.day]||0)+v;if(v>0){x.w++;x.sw+=v}else if(v<0)x.sl+=v}})});return out}
+function classifyW(x){const dn=Object.keys(x.days),d=dn.length;if(x.n<5||d<3)return null;const pd=dn.filter(k=>x.days[k]>0).length,nd=dn.filter(k=>x.days[k]<0).length,pf=x.sl<0?x.sw/-x.sl:(x.sw>0?99:0),
+ k=pd/d>=.7&&x.s>0&&pf>=1.5?'strong':pd/d>=.55&&x.s>0?'good':nd/d>=.6&&x.s<0?'poor':null;return k?{k,d,pd,nd,pf}:null}
+function winChips(WS,a,sname,wm){const o=(WS[a]||{})[sname]||{},fl=Object.entries(o).map(([w,x])=>({w:+w,x,c:classifyW(x)})).filter(r=>r.c).sort((p,q)=>Math.abs(q.x.s)-Math.abs(p.x.s));
+ if(!fl.length)return '<span class="mu">-</span>';const lab={strong:'Strong',good:'Good',poor:'Poor'},
+ chip=r=>`<span class="wc ${r.c.k}" title="${esc(`${hm(r.w)}-${hm(r.w+wm)}: ${r.x.n} trades over ${r.c.d} days | ${r.c.pd} winning days, ${r.c.nd} losing days | win rate ${(r.x.w/r.x.n*100).toFixed(0)}% | profit factor ${r.c.pf>=99?'inf':r.c.pf.toFixed(2)} | net ${usd(r.x.s)}`)}">${hm(r.w)}-${hm(r.w+wm)} <b>${lab[r.c.k]}</b></span>`;
+ return fl.slice(0,3).map(chip).join('')+(fl.length>3?` <span class="mu" title="${esc(fl.slice(3).map(r=>hm(r.w)+'-'+hm(r.w+wm)+' '+lab[r.c.k]).join(', '))}">+${fl.length-3} more</span>`:'')}
 function renderAccts(){const box=$('ac'),all=acctNames();
  if(cmp.loading){box.innerHTML='<div class="mu" style="padding:16px">Loading your accounts...</div>';return}
  if(cmp.err){box.innerHTML='<div class="note2">Could not load the accounts: '+esc(cmp.err)+'</div>';return}
@@ -722,12 +738,23 @@ function renderAccts(){const box=$('ac'),all=acctNames();
  sel.forEach(n=>ST[n]=acctStats(cmp.data[n],keep));
  const chips=all.map((n,i)=>{const on=cmp.sel.includes(n),c=accCol(n);return `<span class="chip ${on?'':'off'}" style="${on?`border-color:${c};background:${c}22`:'opacity:.55'}" onclick="togAcct(${i})"><i class="dot" style="background:${c}"></i>${esc(n)} <span class="mu">${cmp.data[n].length}</span></span>`}).join(''),
   rch=[['all','All time'],['5','Last 5 days'],['10','Last 10 days'],['20','Last 20 days']].map(([v,l])=>`<span class="chip ${String(cmp.range)==v?'on':''}" onclick="setCmpRange('${v}')">${l}</span>`).join('');
- let tbl='';sel.forEach(a=>SES.forEach(s=>{const x=ST[a][s[2]];if(!x.n)return;const rr=rrOf(x),wr=x.w/x.n;tbl+=`<tr><td><i class="dot" style="background:${accCol(a)}"></i>${esc(a)}</td><td>${s[2]}</td><td>${x.n}${x.n<5?' <span class="mu">(few)</span>':''}</td><td>${(wr*100).toFixed(0)}%</td><td class="w">${usd(x.w?x.sw/x.w:0)}</td><td class="l">${usd(x.l?x.sl/x.l:0)}</td><td>${rr==null?'-':rr.toFixed(2)}</td><td>${rr==null?'-':(100/(1+rr)).toFixed(0)+'%'}</td><td class="${x.s>=0?'w':'l'}"><b>${usd(x.s)}</b></td></tr>`}));
+ const WS=winStats(sel,keep,cmp.win),tzl=$('disptz').value=='Asia/Kolkata'?'IST':$('disptz').value.split('/').pop(),R=[];
+ sel.forEach(a=>SES.forEach(s=>{const x=ST[a][s[2]];if(!x.n||(cmp.sess!='all'&&cmp.sess!=s[2])||x.n<cmp.min)return;R.push({a,s:s[2],x,wr:x.w/x.n,rr:rrOf(x)})}));
+ const so={wr_desc:(p,q)=>q.wr-p.wr,wr_asc:(p,q)=>p.wr-q.wr,net_desc:(p,q)=>q.x.s-p.x.s,net_asc:(p,q)=>p.x.s-q.x.s}[cmp.sort];if(so)R.sort(so);
+ const op=(arr,cur)=>arr.map(([v,l])=>`<option value="${v}" ${String(v)==String(cur)?'selected':''}>${l}</option>`).join(''),
+  tbl=R.map(r=>{const x=r.x,rr=r.rr;return `<tr><td><i class="dot" style="background:${accCol(r.a)}"></i>${esc(r.a)}</td><td>${r.s}</td><td>${x.n}${x.n<5?' <span class="mu">(few)</span>':''}</td><td><b>${(r.wr*100).toFixed(0)}%</b></td><td class="w">${usd(x.w?x.sw/x.w:0)}</td><td class="l">${usd(x.l?x.sl/x.l:0)}</td><td>${rr==null?'-':rr.toFixed(2)}</td><td>${rr==null?'-':(100/(1+rr)).toFixed(0)+'%'}</td><td class="${x.s>=0?'w':'l'}"><b>${usd(x.s)}</b></td><td>${winChips(WS,r.a,r.s,cmp.win)}</td></tr>`}).join('')||'<tr><td colspan="10" class="mu" style="padding:14px">No rows match these filters.</td></tr>',
+  tblHtml=`<div class="cd2" style="overflow-x:auto"><h3>The numbers behind the graphs</h3>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><label class="mu" style="flex-direction:row;align-items:center;gap:6px">Session <select onchange="setCmp('sess',this.value)"><option value="all">All sessions</option>${op(SES.map(x=>[x[2],x[2]]),cmp.sess)}</select></label>
+  <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Sort <select onchange="setCmp('sort',this.value)">${op([['acct','By account'],['wr_desc','Win rate: high to low'],['wr_asc','Win rate: low to high'],['net_desc','Net: high to low'],['net_asc','Net: low to high']],cmp.sort)}</select></label>
+  <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Show rows with <select onchange="setCmp('min',this.value)">${op([[0,'any number of trades'],[5,'5+ trades'],[10,'10+ trades']],cmp.min)}</select></label>
+  <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Time windows of <select onchange="setCmp('win',this.value)">${op([[30,'30 minutes'],[60,'60 minutes']],cmp.win)}</select></label></div>
+  <div class="mu" style="margin-bottom:10px;line-height:1.6">Windows are in ${tzl} time and use the period chosen above. A window is flagged only if it has at least 5 trades on at least 3 different days. <b class="w">Strong</b> = profitable on 70%+ of those days with profit factor 1.5+. <b class="w">Good</b> = profitable on 55%+ of those days. <b class="l">Poor</b> = losing on 60%+ of those days. Hover a window for the details.</div>
+  <table class="rt"><tr><th>Account</th><th>Session (NY)</th><th>Trades</th><th>Win rate</th><th>Avg win</th><th>Avg loss</th><th>RR</th><th>Break-even win rate</th><th>Net</th><th>Repeated windows (${tzl})</th></tr>${tbl}</table></div>`;
  box.innerHTML=`<div class="dh2"><div><h2 style="margin:0">Accounts compared</h2><div class="mu" style="margin-top:4px">${all.length} account${all.length>1?'s':''} | ${days0.length} trading days | each saved log is one account</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">${rch}</div></div>
  <div class="cd2" style="margin-bottom:14px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="margin-right:6px">Accounts on the graphs</b>${chips}<button onclick="setAcctSel(true)">All</button><button onclick="setAcctSel(false)">None</button><button onclick="loadAccts()">Refresh</button></div></div>
  ${sel.length?`<div class="cd2" style="margin-bottom:14px"><h3>Win rate by session <span class="mu">(white tick = win rate needed to break even at that account's RR; faded bar = fewer than 5 trades)</span></h3>${gbars(sel,ST,'wr')}</div>
  <div class="cd2" style="margin-bottom:14px"><h3>RR by session <span class="mu">(RR = average win / average loss; white tick = RR needed to break even at that account's win rate; \u25B2 = bar cut off because its RR is far above the rest)</span></h3>${gbars(sel,ST,'rr')}</div>
- <div class="cd2" style="overflow-x:auto"><h3>The numbers behind the graphs</h3><table class="rt"><tr><th>Account</th><th>Session (NY)</th><th>Trades</th><th>Win rate</th><th>Avg win</th><th>Avg loss</th><th>RR</th><th>Break-even win rate</th><th>Net</th></tr>${tbl}</table></div>`:'<div class="note2">No account is ticked. Click an account name above to show it on the graphs.</div>'}`}
+ ${tblHtml}`:'<div class="note2">No account is ticked. Click an account name above to show it on the graphs.</div>'}`}
 let dashRange='all',curView='dash',eqD=null;
 function setView(v){curView=v;sumOn=v=='summary';const tr=v=='trades',dp=(id,on,k)=>{$(id).style.display=on?k:'none'};
  dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('pt',v=='pat','block');dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
@@ -800,13 +827,16 @@ const pfS=x=>x.sl<0?(x.sw/-x.sl).toFixed(2):(x.sw>0?'inf':'-');
 function etPos(sec){const o=off('America/New_York',sec*1000),d=new Date((sec+o)*1000),m=d.getUTCHours()*60+d.getUTCMinutes()+d.getUTCSeconds()/60;return m>=1080?m-1080:m>=1020?1380:m+360}
 function renderSession(){const box=$('scbox');if(!box)return;const dsel=$('scd').value||'all',rg=$('scr').value||'auto',lay=$('scl').value||'stack',dots=$('scdot').checked!==false;scSel={d:dsel,r:rg,l:lay,dot:dots};
  let a=view().map(i=>trades[i]);if(dsel!='all')a=a.filter(t=>t.day==dsel);
- box.innerHTML=sessionSvg(a,{rg,lay,dots,dsel})}
-function sessionSvg(a,{rg,lay,dots,dsel,cmpct}){
+ box.innerHTML=sessionSvg(a,{rg,lay,dots,dsel,win:$('scwin').checked!==false})}
+const WINLEN=()=>+(($('winlen')||{}).value||150)||150;
+function inWin(t){const ms=t.et*1000,no=off('America/New_York',ms),d=new Date((t.et+no)*1000),m=d.getUTCHours()*60+d.getUTCMinutes(),ls=480-(off('Europe/London',ms)-no)/60,L=WINLEN();return m>=ls&&m<ls+L?'L':m>=570&&m<570+L?'N':''}
+function winLenChange(v){try{localStorage.winlen=v}catch(e){}if(curView=='daily')renderJournal();else if(curView=='summary')showSummary()}
+function sessionSvg(a,{rg,lay,dots,dsel,cmpct,win}){
  if(!a.length)return '<div class="mu" style="padding:12px">No trades for this selection.</div>';
  const dsp=$('disptz').value,tzn=dsp=='Asia/Kolkata'?'IST':dsp.split('/').pop(),rowsT=[...new Map(a.map(t=>{const ms=t.et*1000,no=off('America/New_York',ms);return [no,Math.round((off(dsp,ms)-no)/60)]})).entries()].sort((p,q)=>q[0]-p[0]),xr=16*(rowsT.length-1);
  const nd=new Set(a.map(t=>t.day)).size,ps=a.flatMap(t=>[etPos(t.et),etPos(t.xt)]);let T0=0,T1=1380;
  if(rg=='us')T0=930;else if(rg=='auto'){T0=Math.max(0,Math.floor((Math.min(...ps)-20)/30)*30);T1=Math.min(1380,Math.ceil((Math.max(...ps)+20)/30)*30);if(T1-T0<120){T1=Math.min(1380,T0+120);T0=Math.max(0,T1-120)}}
- const stk=lay=='stack',W=1100,L=72,R=stk?24:64,PW=W-L-R,TP=56,PH=stk?(cmpct?190:240):300,SH=stk?(cmpct?80:110):PH,py0=TP,sy0=stk?TP+PH+34:TP,bot=sy0+SH,H=bot+150+xr,f=n=>n.toFixed(1),X=p=>L+(Math.min(Math.max(p,T0),T1)-T0)/(T1-T0)*PW,ev=[],sev=[];
+ const stk=lay=='stack',W=1100,L=72,R=stk?24:64,PW=W-L-R,TP=56+(win?24:0),PH=stk?(cmpct?190:240):300,SH=stk?(cmpct?80:110):PH,py0=TP,sy0=stk?TP+PH+34:TP,bot=sy0+SH,H=bot+150+xr+(win?52:0),f=n=>n.toFixed(1),X=p=>L+(Math.min(Math.max(p,T0),T1)-T0)/(T1-T0)*PW,ev=[],sev=[];
  a.forEach(t=>{const z=(+t.size||1)/nd;ev.push([etPos(t.xt),net(t),t]);sev.push([etPos(t.et),z],[etPos(t.xt),-z])});ev.sort((p,q)=>p[0]-q[0]);sev.sort((p,q)=>p[0]-q[0]);
  const steps=E=>{let v=0;const pts=[];for(const e of E){v+=e[1];if(e[0]<T0){pts.length=0;pts.push([T0,v])}else{if(!pts.length)pts.push([T0,0]);pts.push([e[0],v])}}if(!pts.length)pts.push([T0,0]);return pts},
   cp=steps(ev),sp=steps(sev),vals=cp.map(p=>p[1]).concat(0),mn0=Math.min(...vals),mx0=Math.max(...vals),rg_=(mx0-mn0||1),mn=mn0-rg_*.08,mx=mx0+rg_*.28,
@@ -818,6 +848,11 @@ function sessionSvg(a,{rg,lay,dots,dsel,cmpct}){
  SBD.forEach(([nm,s0,e0])=>{if(e0<=T0||s0>=T1)return;const x0=X(s0),x1=X(e0),w=x1-x0,q=D[nm],wr=q.n?(q.w/q.n*100).toFixed(0)+'%':'-',lines=[];
   if(w>=60)lines.push(nm.length*6.6>w-8?nm.split(' ')[0]:nm);if(w>=150)lines.push(`WR ${wr} | PF ${pfS(q)}`);
   g+=`<rect x="${f(x0)}" y="${py0}" width="${f(w)}" height="${bot-py0}" fill="rgba(${col(q)},${q.n?.07:.03})"><title>${nm}: ${q.n} trades | win rate ${wr} | profit factor ${pfS(q)} | net ${usd(q.s)}</title></rect><rect x="${f(x0)}" y="${py0}" width="${f(w)}" height="4" fill="rgba(${col(q)},.9)"/><line x1="${f(x0)}" x2="${f(x0)}" y1="${py0}" y2="${bot}" stroke="#2a3142" stroke-dasharray="2 4"/>`+lines.map((t,i)=>tx(x0+6,py0+20+i*15,t,'fill="#e6e9f2"')).join('')});
+ if(win){const WL=WINLEN(),ms0=a[0].et*1000,no0=off('America/New_York',ms0),dl0=(off('Europe/London',ms0)-no0)/60,dm0=(off(dsp,ms0)-no0)/60,pp=m=>m>=1080?m-1080:m<1020?m+360:1380,hh_=WL/60;
+  [{k:'London',c:'#b388ff',s:480-dl0,lab:'London +'+hh_+'h',loc:[480,480+WL]},{k:'New York',c:'#4c8dff',s:570,lab:'NY +'+hh_+'h',loc:null}].forEach(w=>{const p0=pp(w.s),p1=p0+WL;if(p1<=T0||p0>=T1)return;const x0=X(p0),x1=X(p1),bw_=x1-x0,
+   tip=`${w.k} window: ${w.loc?hm(w.loc[0])+'-'+hm(w.loc[1])+' London time = ':''}${hm(w.s)}-${hm(w.s+WL)} New York time = ${hm(w.s+dm0)}-${hm(w.s+WL+dm0)} ${tzn}`;
+   g+=`<rect x="${f(x0)}" y="${py0}" width="${f(bw_)}" height="${bot-py0}" fill="${w.c}" fill-opacity=".13"><title>${tip}</title></rect><line x1="${f(x0)}" x2="${f(x0)}" y1="${py0-34}" y2="${bot}" stroke="${w.c}" stroke-dasharray="5 3"/><line x1="${f(x1)}" x2="${f(x1)}" y1="${py0-34}" y2="${bot}" stroke="${w.c}" stroke-dasharray="5 3"/>
+   <rect x="${f(x0)}" y="${py0-34}" width="${f(bw_)}" height="17" fill="${w.c}" fill-opacity=".9"><title>${tip}</title></rect>`+(bw_>=64?`<text x="${f(x0+6)}" y="${py0-21}" font-size="11" font-weight="bold" fill="#0b0d11">${w.lab}</text>`:'')})}
  {const raw=(mx-mn)/5,mag=10**Math.floor(Math.log10(raw)),stp=[1,2,5,10].map(q=>q*mag).find(q=>q>=raw);for(let v=Math.ceil(mn/stp)*stp;v<=mx+1e-9;v+=stp)g+=hl(Y(v),'#1c2230')+tx(L-8,Y(v)+4,m0(v),'text-anchor="end"')}
  const zs=Math.max(1,Math.ceil(mz/(stk?3:5)));for(let z=0;z<=mz;z+=zs)g+=(stk?hl(Z(z),'#1c2230'):'')+tx(stk?L-8:L+PW+8,Z(z)+4,z,stk?'text-anchor="end" fill="#ffb74d"':'fill="#ffb74d"');
  if(mn<0&&mx>0)g+=`<line x1="${L}" x2="${L+PW}" y1="${f(Y(0))}" y2="${f(Y(0))}" stroke="#6b7389" stroke-dasharray="4 4"/>`;
@@ -834,7 +869,11 @@ function sessionSvg(a,{rg,lay,dots,dsel,cmpct}){
  const cw=(W-40)/4,ly=bot+62+xr;
  SBD.slice().sort((p,q)=>p[1]-q[1]).forEach(([nm],i)=>{const q=D[nm],x0=20+i*cw,wr=q.n?(q.w/q.n*100).toFixed(0)+'%':'-';
   g+=`<rect x="${f(x0)}" y="${ly}" width="12" height="12" fill="rgba(${col(q)},.75)"/>`+tx(x0+18,ly+11,nm,'font-weight="bold" fill="#fff"')+tx(x0,ly+34,`Win rate ${wr} | Profit factor ${pfS(q)}`)+tx(x0,ly+52,`Net ${usd(q.s)} | ${q.n} trade${q.n==1?'':'s'}`)+tx(x0,ly+70,`Avg size ${q.n?(q.z/q.n).toFixed(1):'-'} contracts`,'fill="#8b93a7"')});
- return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" font-family="Segoe UI,Arial,sans-serif" data-w="${W}" data-h="${H}">${g}</svg>`}
+ if(win){const WL=WINLEN(),ms0=a[0].et*1000,no0=off('America/New_York',ms0),dl0=(off('Europe/London',ms0)-no0)/60,dm0=(off(dsp,ms0)-no0)/60,c3={L:{n:0,w:0,s:0},N:{n:0,w:0,s:0},O:{n:0,w:0,s:0}};
+  a.forEach(t=>{const k=inWin(t)||'O',v=net(t);c3[k].n++;c3[k].s+=v;if(v>0)c3[k].w++});const w3=(W-40)/3,y3=ly+96;
+  [['L','#b388ff','London +'+WL/60+'h ('+hm(480)+'-'+hm(480+WL)+' London = '+hm(480-dl0+dm0)+'-'+hm(480+WL-dl0+dm0)+' '+tzn+')'],['N','#4c8dff','NY +'+WL/60+'h (09:30-'+hm(570+WL)+' NY = '+hm(570+dm0)+'-'+hm(570+WL+dm0)+' '+tzn+')'],['O','#6b7389','Outside both windows']].forEach(([k,c,l],i)=>{const q=c3[k],x0=20+i*w3;
+   g+=`<rect x="${f(x0)}" y="${y3-11}" width="12" height="12" fill="${c}"/>`+tx(x0+18,y3,l,'font-weight="bold" fill="#fff"')+tx(x0,y3+20,`${q.n} trade${q.n==1?'':'s'} | win rate ${q.n?(q.w/q.n*100).toFixed(0)+'%':'-'} | net ${usd(q.s)}`,q.s<0?'fill="#ef5350"':q.s>0?'fill="#26a69a"':'')})}
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}\" width="100%" font-family="Segoe UI,Arial,sans-serif" data-w="${W}" data-h="${H}">${g}</svg>`}
 function scPng(){const svg=$('scbox').querySelector('svg');if(!svg)return;const w=+svg.dataset.w*2,h=+svg.dataset.h*2,cl=svg.cloneNode(true);cl.setAttribute('width',w);cl.setAttribute('height',h);
  const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(img,0,0,w,h);nS=nR=0;save('session_chart.png',c.toDataURL('image/png')).then(()=>st('Saved'+(nR?' (replaced old file)':'')+': '+lastFile)).catch(e=>st(e.message,1))};
  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(cl))}
@@ -861,7 +900,7 @@ function showSummary(){sumOn=true;syncNote();const v=view(),S=stats(v),pc=x=>(x*
  row=(lab,o,ck)=>`<div class="sr" ${ck?`onclick="${ck}"`:''}><span style="width:150px">${lab}</span><span class="mu" style="width:80px">${o.n} trades</span><span class="mu" style="width:80px">Win ${pc(o.w/o.n)}</span><span style="flex:1"><span style="display:block;height:12px;width:${Math.abs(o.s)/mx*100}%;background:${o.s>=0?'#26a69a':'#ef5350'};border-radius:3px"></span></span><b class="${o.s>=0?'w':'l'}" style="width:100px;text-align:right">${usd(o.s)}</b></div>`;
  setView('summary');
  $('sum').innerHTML=`<h2 style="margin:0">Summary</h2><div class="mu">${S.n} trades currently shown in the list (use the filters on the left to change this)${flt.day!='all'?` | only ${dlab(flt.day)} <button onclick="backToSummary()" style="margin-left:8px">Show all days</button>`:''}</div><div class="cg">${card('Net',usd(S.net),S.net>=0?'w':'l')}${card('Win rate',pc(S.wr))}${card('Trades',S.n)}${card('Avg win',usd(S.aw),'w')}${card('Avg loss',usd(S.al),'l')}${card('Profit factor',isFinite(S.pf)?S.pf.toFixed(2):'-')}${card('Best day',bs.length?usd(bs[0][1].s):'-','w')}${card('Worst day',bs.length?usd(bs[bs.length-1][1].s):'-','l')}</div>
- <div class="c2" style="margin-bottom:12px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><b>Session chart</b><select id="scd" onchange="renderSession()"><option value="all">All days</option>${D.map(([d])=>`<option value="${d}">${dlab(d)}</option>`).join('')}</select><select id="scr" onchange="renderSession()"><option value="auto">Zoom to my trades</option><option value="full">Full trading day (18:00-17:00 NY)</option><option value="us">US hours (09:30-17:00 NY)</option></select><select id="scl" onchange="renderSession()"><option value="stack">Two panels (cleaner)</option><option value="overlay">One panel (overlay)</option></select><label class="mu" style="flex-direction:row;align-items:center;gap:4px"><input id="scdot" type="checkbox" checked onchange="renderSession()"> Trade dots</label><button onclick="scPng()">Save chart as PNG</button></div><div id="scbox"></div></div>${calHtml(S.byDay)}<div class="c2" style="padding:0"><div class="mu" style="padding:10px 12px">Day-end net (click a day to open its trades)</div>${D.map(([d,o])=>row(dlab(d),o,`gotoDay('${d}')`)).join('')}</div>
+ <div class="c2" style="margin-bottom:12px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><b>Session chart</b><select id="scd" onchange="renderSession()"><option value="all">All days</option>${D.map(([d])=>`<option value="${d}">${dlab(d)}</option>`).join('')}</select><select id="scr" onchange="renderSession()"><option value="auto">Zoom to my trades</option><option value="full">Full trading day (18:00-17:00 NY)</option><option value="us">US hours (09:30-17:00 NY)</option></select><select id="scl" onchange="renderSession()"><option value="stack">Two panels (cleaner)</option><option value="overlay">One panel (overlay)</option></select><label class="mu" style="flex-direction:row;align-items:center;gap:4px"><input id="scdot" type="checkbox" checked onchange="renderSession()"> Trade dots</label><label class="mu" style="flex-direction:row;align-items:center;gap:4px"><input id="scwin" type="checkbox" checked onchange="renderSession()"> Trading windows</label><button onclick="scPng()">Save chart as PNG</button></div><div id="scbox"></div></div>${calHtml(S.byDay)}<div class="c2" style="padding:0"><div class="mu" style="padding:10px 12px">Day-end net (click a day to open its trades)</div>${D.map(([d,o])=>row(dlab(d),o,`gotoDay('${d}')`)).join('')}</div>
  <div class="c2" style="padding:0;margin-top:12px"><div class="mu" style="padding:10px 12px">By time of day (New York time)</div>${TB.filter(b=>S.byT[b]).map(b=>row(b,S.byT[b])).join('')}</div>
  ${sizeHtml(S)}<div style="margin:12px 0;display:flex;gap:8px"><button onclick="sumPng()">Save summary as PNG</button><button onclick="sumCsv()">Export day table (CSV)</button></div>`;if([...(($('scd').options)||[])].some(o=>o.value==scSel.d))$('scd').value=scSel.d;$('scr').value=scSel.r;$('scl').value=scSel.l;$('scdot').checked=scSel.dot;renderSession();st('Summary view | click any trade or a day to go back to the chart')}
 function sumPng(){const S=stats(view()),D=Object.entries(S.byDay).sort(),W=1280,H=190+D.length*34+40,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
@@ -930,153 +969,147 @@ if(CLOUD){$('u').parentNode.style.display='none';$('k').parentNode.style.display
 $('f').onchange=e=>{const f=e.target.files[0];if(!f)return;
  if(needLogin()){needKey();e.target.value='';return}
  f.text().then(async x=>{await smartOpen(x,f.name.replace(/\.csv$/i,'')||'trades')})};
-/* ===== PATTERNS TAB (pure price action / candlesticks) ===== */
-const PA={rows:[],busy:0,table:[],sel:-1,cov:{ok:0,gap:0,nobars:0,err:''},n:0,minN:8};
-const pbars={};
-const paLower=(B,m)=>{let lo=0,hi=B.length;while(lo<hi){const mid=(lo+hi)>>1;if(B[mid].time<m)lo=mid+1;else hi=mid}return lo};
-const paSum=a=>a.reduce((p,q)=>p+q,0),paAvg=a=>a.length?paSum(a)/a.length:0;
-
-function paFeat(t,B){
- const s=t.long?1:-1,m=Math.floor(t.et/60)*60,idx=paLower(B,m);
- if(idx<32||idx>=B.length)return {skip:'nobars'};
- if(m-B[idx-1].time>180||B[idx-1].time-B[idx-30].time>2700)return {skip:'gap'};
- const P=B[idx-1],PP=B[idx-2],atr=paAvg(B.slice(idx-14,idx).map(x=>x.high-x.low));
- if(!(atr>0))return {skip:'gap'};
- const ent=t.ep,tags=[],add=(g,l)=>{if(l)tags.push({g,l})},
-  body=x=>Math.abs(x.close-x.open),rg=x=>Math.max(x.high-x.low,1e-9),dir=x=>Math.sign(x.close-x.open),
-  bhi=x=>Math.max(x.open,x.close),blo=x=>Math.min(x.open,x.close);
- const al=dir(P)*s,bR=body(P)/rg(P),sz=rg(P)/atr;
- add('Last candle',bR<.25?'Last candle was a doji (indecision)':al>0?'Last candle went WITH my direction':'Last candle went AGAINST my direction');
- if(bR>=.7&&sz>=1)add('Strength',al>0?'Last candle: strong body with me':'Last candle: strong body against me');
- add('Size',sz>1.5?'Last candle large (>1.5x ATR)':sz<.5?'Last candle tiny (<0.5x ATR)':null);
- const upW=P.high-bhi(P),loW=blo(P)-P.low,supW=s>0?loW:upW,advW=s>0?upW:loW;
- if(supW/rg(P)>=.5)add('Wick','Long wick on MY side (pin bar backing me)');
- else if(advW/rg(P)>=.5)add('Wick','Long wick AGAINST me (rejection candle)');
- const d0=dir(P);let k=1;if(d0!==0){while(k<6&&dir(B[idx-1-k])===d0)k++;if(k>=3)add('Run',d0*s>0?'3+ candles in a row WITH me (chasing)':'3+ candles in a row AGAINST me (catching the move)')}
- if(dir(P)!==0&&dir(P)!==dir(PP)&&body(P)>body(PP)&&bhi(P)>=bhi(PP)&&blo(P)<=blo(PP))add('Engulf',al>0?'Engulfing candle with me':'Engulfing candle against me');
- if(P.high<=PP.high&&P.low>=PP.low)add('Inside','Inside bar before entry');
- const W20=B.slice(idx-20,idx),hi20=Math.max(...W20.map(x=>x.high)),lo20=Math.min(...W20.map(x=>x.low)),near=.15*atr;
- const brk=s>0?ent>=hi20-near:ent<=lo20+near,fade=s>0?ent<=lo20+near:ent>=hi20-near;
- add('Location',brk?'Entry at 20-candle extreme in my direction (breakout / chase)':fade?'Entry at opposite 20-candle extreme (fade / reversal)':'Entry mid-range');
- const slope=(P.close-B[idx-31].close)/atr*s;
- add('Trend',slope>1.5?'With the 30-candle trend':slope<-1.5?'Against the 30-candle trend':'No clear 30-candle trend');
- const cl=B.slice(Math.max(0,idx-60),idx).map(x=>x.close);let ema=cl[0];for(const c of cl)ema+=(c-ema)*2/21;
- const ext=(ent-ema)/atr*s;
- add('EMA20',ext>2?'Extended >2 ATR from EMA20 in my direction':ext<-2?'Extended >2 ATR from EMA20 against me (fade)':ext>0?'Entry on my side of EMA20':'Entry on wrong side of EMA20');
- const ag3=B.slice(idx-3,idx).filter(x=>dir(x)*s<0).length;
- if(slope>1.5&&ag3>=2)add('Setup','Pullback inside a trend');
- const gap=(ent-P.close)*s/atr;
- add('Fill',gap>.5?'Entered >0.5 ATR beyond last close (chased)':gap<-.5?'Entered >0.5 ATR better than last close (pullback fill)':null);
- const r5=paAvg(B.slice(idx-5,idx).map(x=>x.high-x.low)),r20=paAvg(W20.map(x=>x.high-x.low));
- add('Volatility',r5/r20<.6?'Compression before entry (small candles)':r5/r20>1.5?'Expansion before entry (big candles)':null);
- let xi=paLower(B,Math.floor(t.xt/60)*60);if(xi>=B.length)xi=B.length-1;if(xi<idx)xi=idx;
- const hold=B.slice(idx,xi+1),A=B.slice(xi+1,xi+16),hiH=Math.max(...hold.map(x=>x.high)),loH=Math.min(...hold.map(x=>x.low));
- const mfe=Math.max(0,s>0?hiH-ent:ent-loH),mae=Math.max(0,s>0?ent-loH:hiH-ent),pts=(t.xp-t.ep)*s;
- let after=0,revEntry=false;if(A.length>=5){const aH=Math.max(...A.map(x=>x.high)),aL=Math.min(...A.map(x=>x.low));after=Math.max(0,s>0?aH-t.xp:t.xp-aL);revEntry=s>0?aH>=ent:aL<=ent}
- return {t,idx,xi,B,atr,tags,pts,mfe,mae,after,revEntry,hasAfter:A.length>=5};
-}
-
-function paStats(rs){const nt=rs.map(r=>net(r.t)),W=nt.filter(x=>x>0),L=nt.filter(x=>x<0),sw=paSum(W),sl=paSum(L);
- return {n:rs.length,w:W.length,net:paSum(nt),avg:paAvg(nt),pf:sl<0?sw/-sl:null,sw,sl,hold:paAvg(rs.map(r=>(r.t.xt-r.t.et)/60)),pts:paAvg(rs.map(r=>r.pts))}}
-
-function paMine(rows){
- const sorted=rows.slice().sort((a,b)=>a.t.et-b.t.et),half=new Map(sorted.map((r,i)=>[r,i<sorted.length/2?0:1])),map=new Map();
- const push=(k,r)=>{let e=map.get(k);if(!e){e={k,rs:[]};map.set(k,e)}e.rs.push(r)};
- for(const r of rows){const T=r.tags;for(let i=0;i<T.length;i++){push(T[i].l,r);for(let j=i+1;j<T.length;j++)if(T[i].g!==T[j].g){const a=T[i].l<T[j].l?[T[i].l,T[j].l]:[T[j].l,T[i].l];push(a[0]+'  +  '+a[1],r)}}}
- const out=[];
- for(const e of map.values()){if(e.rs.length<PA.minN||e.rs.length>.7*rows.length)continue;const st=paStats(e.rs),h=[0,1].map(q=>e.rs.filter(r=>half.get(r)===q).map(r=>net(r.t)));
-  const cons=h[0].length>=3&&h[1].length>=3?(Math.sign(paAvg(h[0]))===Math.sign(paAvg(h[1]))&&Math.sign(paAvg(h[0]))===Math.sign(st.avg)):null;
-  const rel=st.n>=25&&cons?'Solid lead':st.n>=12&&cons!==false?'Possible':'Weak';
-  out.push({k:e.k,pair:e.k.includes('  +  '),rs:e.rs,st,cons,rel})}
- return out}
-
-function paMini(r){const B=r.B,a=Math.max(0,r.idx-16),b=Math.min(B.length-1,r.xi+3),sl=B.slice(a,b+1),W=240,H=120,hi=Math.max(...sl.map(x=>x.high),r.t.ep,r.t.xp),lo=Math.min(...sl.map(x=>x.low),r.t.ep,r.t.xp),
- Y=v=>5+(hi-v)/((hi-lo)||1)*(H-10),bw=W/sl.length,cx=i=>(i+.5)*bw,up=$('cup').value,dn=$('cdn').value;let g='';
+/* ===== PATTERNS: edge finder for my method (bias + support/resistance + price extension + doji / spinning top) ===== */
+const PA={P:{tf:5,extPts:50,extK:6,tol:10,bias:'dayopen',minN:10},sel:null,res:null,scope:'',pat:-1,busy:0};
+try{const x=JSON.parse(localStorage.paP||'null');if(x)Object.assign(PA.P,x)}catch(e){}
+const pbars={},paSum=a=>a.reduce((p,q)=>p+q,0),paAvg=a=>a.length?paSum(a)/a.length:0,paKey=t=>[t.et,t.xt,t.long?1:0,t.ep,t.xp].join('|');
+const lowT=(B,x)=>{let lo=0,hi=B.length;while(lo<hi){const m=(lo+hi)>>1;if(B[m].time<x)lo=m+1;else hi=m}return lo},lowU=(C,x)=>{let lo=0,hi=C.length;while(lo<hi){const m=(lo+hi)>>1;if(C[m].u<x)lo=m+1;else hi=m}return lo};
+/* --- statistics --- */
+function lgam(x){const c=[76.18009172947146,-86.50532032941677,24.01409824083091,-1.231739572450155,0.1208650973866179e-2,-0.5395239384953e-5];let y=x,t=x+5.5;t-=(x+.5)*Math.log(t);let s=1.000000000190015;for(const q of c)s+=q/++y;return -t+Math.log(2.5066282746310005*s/x)}
+function betacf(a,b,x){const qab=a+b,qap=a+1,qam=a-1;let c=1,d=1-qab*x/qap;if(Math.abs(d)<1e-30)d=1e-30;d=1/d;let h=d;for(let m=1;m<=200;m++){const m2=2*m;let aa=m*(b-m)*x/((qam+m2)*(a+m2));d=1+aa*d;if(Math.abs(d)<1e-30)d=1e-30;c=1+aa/c;if(Math.abs(c)<1e-30)c=1e-30;d=1/d;h*=d*c;aa=-(a+m)*(qab+m)*x/((a+m2)*(qap+m2));d=1+aa*d;if(Math.abs(d)<1e-30)d=1e-30;c=1+aa/c;if(Math.abs(c)<1e-30)c=1e-30;d=1/d;const del=d*c;h*=del;if(Math.abs(del-1)<3e-12)break}return h}
+function betai(a,b,x){if(x<=0)return 0;if(x>=1)return 1;const bt=Math.exp(lgam(a+b)-lgam(a)-lgam(b)+a*Math.log(x)+b*Math.log(1-x));return x<(a+1)/(a+b+2)?bt*betacf(a,b,x)/a:1-bt*betacf(b,a,1-x)/b}
+const tCdf=(t,df)=>{const p=.5*betai(df/2,.5,df/(df+t*t));return t>0?1-p:p};
+function tQ(p,df){let lo=0,hi=60;for(let i=0;i<60;i++){const m=(lo+hi)/2;tCdf(m,df)<p?lo=m:hi=m}return (lo+hi)/2}
+function edgeStats(v){const n=v.length;if(!n)return{n:0,mean:0,sd:0,se:0,t:0,pPos:1,pNeg:1,lo:0,hi:0,wr:0,pf:null,sw:0,sl:0,sum:0};
+ const mean=paSum(v)/n,sd=n>1?Math.sqrt(paSum(v.map(x=>(x-mean)**2))/(n-1)):0,se=sd/Math.sqrt(n),t=se>0?mean/se:0,df=Math.max(1,n-1),q=n>1&&se>0?tQ(.975,df):0,
+  pPos=se>0?1-tCdf(t,df):(mean>0?0:1),pNeg=se>0?tCdf(t,df):(mean<0?0:1),W=v.filter(x=>x>0),L=v.filter(x=>x<0),sw=paSum(W),sl=paSum(L);
+ return{n,mean,sd,se,t,pPos,pNeg,lo:mean-q*se,hi:mean+q*se,wr:W.length/n,pf:sl<0?sw/-sl:null,sw,sl,sum:paSum(v)}}
+function bh(ps){const m=ps.length,ix=ps.map((p,i)=>[p,i]).sort((a,b)=>a[0]-b[0]),q=Array(m);let prev=1;for(let k=m-1;k>=0;k--){prev=Math.min(prev,ix[k][0]*m/(k+1));q[ix[k][1]]=prev}return q}
+function welch(a,b){if(a.length<3||b.length<3)return null;const ma=paAvg(a),mb=paAvg(b),va=paSum(a.map(x=>(x-ma)**2))/(a.length-1),vb=paSum(b.map(x=>(x-mb)**2))/(b.length-1),sa=va/a.length,sb=vb/b.length,se=Math.sqrt(sa+sb);if(!(se>0))return null;const t=(ma-mb)/se,df=(sa+sb)**2/(sa*sa/(a.length-1)+sb*sb/(b.length-1));return{diff:ma-mb,p:2*(1-tCdf(Math.abs(t),df))}}
+/* --- candles and levels --- */
+function paAgg(B,tf){B._a??={};if(B._a[tf])return B._a[tf];const s=tf*60,o=[];for(const x of B){const u=Math.floor(x.time/s)*s,L=o[o.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close}else o.push({u,open:x.open,high:x.high,low:x.low,close:x.close})}return B._a[tf]=o}
+function nyDayStart(sec){const o=off('America/New_York',sec*1000),d=new Date((sec+o)*1000);let dd=d.getUTCDate();if(d.getUTCHours()<18)dd--;const ls=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),dd,18,0,0)/1000;return ls-off('America/New_York',(ls-o)*1000)}
+function paLevels(B,cut,ds,tol){const lv=[],j=lowT(B,ds)-1;
+ if(j>=0&&ds-B[j].time<=4*86400){const from=B[j].time-23*3600;let hi=-1e9,lo=1e9;for(let q=j;q>=0&&B[q].time>from;q--){if(B[q].high>hi)hi=B[q].high;if(B[q].low<lo)lo=B[q].low}lv.push({p:hi,k:'Previous day high',c:'prev'},{p:lo,k:'Previous day low',c:'prev'})}
+ const a=lowT(B,ds),b=lowT(B,cut);if(b-a>=15){let hi=-1e9,lo=1e9;for(let q=a;q<b;q++){if(B[q].high>hi)hi=B[q].high;if(B[q].low<lo)lo=B[q].low}lv.push({p:hi,k:'Day high before the move',c:'day'},{p:lo,k:'Day low before the move',c:'day'})}
+ const C=paAgg(B,15),i0=lowU(C,cut-48*3600),i1=lowU(C,cut-900+1)-1,pv=[];
+ for(let i=Math.max(i0,3);i<=i1-3;i++){let ph=true,pl=true;for(let d=1;d<=3;d++){if(!(C[i].high>C[i-d].high&&C[i].high>C[i+d].high))ph=false;if(!(C[i].low<C[i-d].low&&C[i].low<C[i+d].low))pl=false}if(ph)pv.push(C[i].high);if(pl)pv.push(C[i].low)}
+ pv.sort((x,y)=>x-y);let g=[];const flush=()=>{if(g.length>=2)lv.push({p:paAvg(g),k:`Swing level (${g.length} touches)`,c:'swing'});g=[]};for(const p of pv){if(g.length&&p-g[g.length-1]>tol)flush();g.push(p)}flush();return lv}
+/* --- the features of one trade, using only candles that had closed before entry --- */
+function paFeat(t,B,P){const s=t.long?1:-1,tfS=P.tf*60,A=paAgg(B,P.tf),K=P.extK;let lo=0,hi=A.length;while(lo<hi){const m=(lo+hi)>>1;if(A[m].u+tfS<=t.et)lo=m+1;else hi=m}
+ const si=lo-1;if(si<K+2||!B.length)return{skip:'nobars'};if(t.et-(A[si].u+tfS)>3*tfS||A[si].u-A[si-K+1].u>(K+3)*tfS)return{skip:'gap'};
+ const Pc=A[si],R=Pc.high-Pc.low,body=Math.abs(Pc.close-Pc.open),bR=R>0?body/R:1,uw=Pc.high-Math.max(Pc.open,Pc.close),lw=Math.min(Pc.open,Pc.close)-Pc.low;
+ let sig='none';if(R>=1){if(bR<=.10)sig='doji';else if(bR<=.30&&uw/R>=.2&&lw/R>=.2)sig='spin';else if(bR<=.30&&Math.max(uw,lw)/R>=.6)sig='pin';else if(bR>=.6)sig='big'}
+ const W=A.slice(si-K+1,si+1);let hiW=-1e9,loW=1e9,ih=0,il=0;W.forEach((x,i)=>{if(x.high>hiW){hiW=x.high;ih=i}if(x.low<loW){loW=x.low;il=i}});
+ const rW=(hiW-loW)||1,net_=Pc.close-W[0].open;let ext=null;if(net_>=P.extPts&&Pc.high>=hiW-.2*rW&&il<=ih)ext='up';else if(net_<=-P.extPts&&Pc.low<=loW+.2*rW&&ih<=il)ext='down';
+ const fade=ext?((ext=='up'&&s<0)||(ext=='down'&&s>0)):null,ds=nyDayStart(t.et),ref=ext=='up'?hiW:ext=='down'?loW:(s>0?Pc.low:Pc.high);
+ const lv=paLevels(B,W[0].u,ds,P.tol);let lvl=null,bd=1e9;for(const L of lv){const d=Math.abs(L.p-ref);if(d<=P.tol&&d<bd){bd=d;lvl={...L,d}}}
+ const side=ext=='up'?'resistance':ext=='down'?'support':(s>0?'support':'resistance');
+ let bref=null;if(P.bias=='dayopen'){const q=lowT(B,ds);if(q<B.length&&B[q].time-ds<=1800)bref=B[q].open}else if(P.bias=='prevclose'){const q=lowT(B,ds)-1;if(q>=0&&ds-B[q].time<=4*86400)bref=B[q].close}else{const x=Pc.u+tfS-4*3600,q=lowT(B,x+1)-1;if(q>=0&&x-B[q].time<=1800)bref=B[q].close}
+ const bi=bref==null?null:(Math.abs(Pc.close-bref)<1?0:Math.sign(Pc.close-bref)),c1=bi!=null&&bi==s,c2=!!lvl,c3=!!ext,c4=sig=='doji'||sig=='spin',met=c1+c2+c3+c4;
+ const tags=[],add=(g,l)=>{if(l)tags.push({g,l})};
+ add('Signal candle',{doji:'Doji before entry',spin:'Spinning top/bottom before entry',pin:'Pin bar before entry',big:'Big-body candle before entry',none:'Ordinary candle before entry'}[sig]);
+ add('Extension',ext=='up'?'Price extended UP before entry':ext=='down'?'Price extended DOWN before entry':'No extension before entry');
+ add('Direction',ext?(fade?'Traded AGAINST the extension (fade)':'Traded WITH the extension'):null);
+ add('Level',lvl?'At support/resistance':'Not at a level');add('Level type',lvl?{prev:'At previous day high/low',day:'At day high/low',swing:'At a swing level'}[lvl.c]:null);
+ add('Bias',bi==null?null:(c1?'Traded WITH bias':'Traded AGAINST bias'));add('Setup',met==4?'All 4 setup checks met':met==3?'3 of 4 setup checks met':'2 or fewer setup checks met');
+ add('Session',bucket(t));add('Side',s>0?'Long':'Short');
+ const i1=lowT(B,Math.floor(t.et/60)*60);let x1=lowT(B,Math.floor(t.xt/60)*60);if(x1>=B.length)x1=B.length-1;if(x1<i1)x1=i1;
+ const hd=B.slice(i1,x1+1),Af=B.slice(x1+1,x1+16),hh=Math.max(...hd.map(x=>x.high)),ll=Math.min(...hd.map(x=>x.low)),pts=(t.xp-t.ep)*s,mfe=Math.max(0,s>0?hh-t.ep:t.ep-ll),mae=Math.max(0,s>0?t.ep-ll:hh-t.ep);
+ let after=0,revEntry=false;if(Af.length>=5){const aH=Math.max(...Af.map(x=>x.high)),aL=Math.min(...Af.map(x=>x.low));after=Math.max(0,s>0?aH-t.xp:t.xp-aL);revEntry=s>0?aH>=t.ep:aL<=t.ep}
+ let ei=si+1;while(ei+1<A.length&&A[ei+1].u<=t.et)ei++;let xa=ei;while(xa+1<A.length&&A[xa+1].u<=t.xt)xa++;
+ return{A,si,ei,xa,sig,ext,fade,lvl,lvside:side,bi,c:[c1,c2,c3,c4],met,tags,ls:new Set(tags.map(x=>x.l)),pts,mfe,mae,after,revEntry,hasAfter:Af.length>=5}}
+/* --- mining: which patterns have a real edge --- */
+const PA_METH=new Set(['Doji before entry','Spinning top/bottom before entry','At support/resistance','Traded WITH bias','Traded AGAINST bias','Price extended UP before entry','Price extended DOWN before entry','Traded AGAINST the extension (fade)','Traded WITH the extension','All 4 setup checks met','3 of 4 setup checks met']);
+function paMine(rows,minN){const N=rows.length;if(N<minN)return[];const map=new Map(),push=(k,r,pair)=>{let e=map.get(k);if(!e){e={k,pair,rs:[]};map.set(k,e)}e.rs.push(r)};
+ for(const r of rows){const T=r.tags;for(let i=0;i<T.length;i++){push(T[i].l,r,false);for(let j=i+1;j<T.length;j++)if(T[i].g!==T[j].g){const a=T[i].l<T[j].l?[T[i].l,T[j].l]:[T[j].l,T[i].l];push(a[0]+'  +  '+a[1],r,true)}}}
+ const out=[...map.values()].filter(e=>e.rs.length>=minN&&e.rs.length<=.9*N),sorted=rows.slice().sort((a,b)=>a.t.et-b.t.et),half=new Map(sorted.map((r,i)=>[r,i<sorted.length/2?0:1]));
+ out.forEach(e=>{e.st=edgeStats(e.rs.map(r=>r.ppc));e.h=[0,1].map(q=>{const a=e.rs.filter(r=>half.get(r)===q).map(r=>r.ppc),z=edgeStats(a);return{n:a.length,mean:paAvg(a),p:z.pPos,pn:z.pNeg}})});
+ const fam=out.filter(e=>!e.pair&&PA_METH.has(e.k)),srch=out.filter(e=>e.pair||!PA_METH.has(e.k));
+ [[fam,'Your method'],[srch,'Search']].forEach(([list,nm])=>{const qp=bh(list.map(e=>e.st.pPos)),qn=bh(list.map(e=>e.st.pNeg));list.forEach((e,i)=>{e.qPos=qp[i];e.qNeg=qn[i];e.fam=nm})});return out}
+function paStatus(e){const s=e.st,h=e.h,both=h[0].n>=5&&h[1].n>=5,rp=!e.rep||e.rep.tot<2||e.rep.pos/e.rep.tot>=.5,rn=!e.rep||e.rep.tot<2||e.rep.neg/e.rep.tot>=.5;
+ if(s.mean>0){if(s.n>=30&&s.pPos<.01&&e.qPos<.02&&both&&h[0].mean>0&&h[1].mean>0&&h[1].p<.25&&rp)return'Confirmed edge';if(s.n>=20&&e.qPos<.10&&h[1].mean>0&&rp)return'Probable edge';if(s.pPos<.05)return'Weak lead'}
+ else if(s.mean<0){if(s.n>=30&&s.pNeg<.01&&e.qNeg<.02&&both&&h[0].mean<0&&h[1].mean<0&&h[1].pn<.25&&rn)return'Confirmed leak';if(s.n>=20&&e.qNeg<.10&&h[1].mean<0&&rn)return'Probable leak';if(s.pNeg<.05)return'Weak warning'}
+ return'No edge shown'}
+const EDGE=['Confirmed edge','Probable edge','Weak lead'],LEAK=['Confirmed leak','Probable leak','Weak warning'];
+function paScope(name,rows,comb){const sc={name,rows,N:rows.length,comb:!!comb,all:edgeStats(rows.map(r=>r.ppc)),pats:paMine(rows,PA.P.minN)};return sc}
+function paFinish(scs){const comb=scs.find(x=>x.comb),accs=scs.filter(x=>!x.comb);
+ for(const sc of scs){for(const e of sc.pats){if(sc.comb&&accs.length>1){const ks=e.k.split('  +  ');let pos=0,neg=0,tot=0;for(const a of accs){const v=a.rows.filter(r=>ks.every(k=>r.ls.has(k))).map(r=>r.ppc);if(v.length>=5){tot++;const m=paAvg(v);if(m>0)pos++;else if(m<0)neg++}}e.rep={pos,neg,tot}}e.status=paStatus(e)}
+  const rk=e=>[...EDGE,...LEAK].indexOf(e.status);sc.edges=sc.pats.filter(e=>EDGE.includes(e.status)).sort((a,b)=>rk(a)-rk(b)||a.st.pPos-b.st.pPos||b.st.n-a.st.n);sc.leaks=sc.pats.filter(e=>LEAK.includes(e.status)).sort((a,b)=>rk(a)-rk(b)||a.st.pNeg-b.st.pNeg||b.st.n-a.st.n)}}
+const needN=e=>e.st.sd>0&&e.st.mean>0?Math.ceil(2.485**2*e.st.sd**2/e.st.mean**2):null;
+/* --- running the analysis --- */
+function paReadP(){const g=i=>$(i)?+$(i).value:0,P=PA.P;P.tf=g('pa_tf')||5;P.extPts=g('pa_ext')||50;P.extK=Math.max(2,Math.min(20,g('pa_k')||6));P.tol=g('pa_tol')||10;P.bias=$('pa_bias').value;P.minN=Math.max(5,g('pa_min')||10);try{localStorage.paP=JSON.stringify(P)}catch(e){}}
+async function paRun(){if(PA.busy)return;if(needLogin()){needKey();return}const say=m=>{const e=$('pastat');if(e)e.textContent=m};PA.busy=1;paReadP();
+ try{say('Loading your accounts...');await loadAccts();const all=acctNames();if(!PA.sel)PA.sel=all.slice();const names=all.filter(n=>PA.sel.includes(n));if(!names.length){say('Tick at least one account.');PA.busy=0;return}
+  let other=0;const by={};names.forEach(n=>by[n]=cmp.data[n].filter(t=>{if(t.sym&&!/^MNQ/i.test(t.sym)){other++;return false}return true}));
+  const D=new Map();names.forEach(n=>by[n].forEach(t=>{const k=paKey(t);if(!D.has(k))D.set(k,t)}));
+  const G=new Map();for(const t of D.values()){const k=(t.sym||'MNQ')+'|'+t.day;if(!G.has(k))G.set(k,[]);G.get(k).push(t)}
+  const keys=[...G.keys()].filter(k=>!pbars[k]);let done=0,errs=0,first='';const tot=keys.length;
+  const work=async()=>{while(keys.length){const k=keys.pop(),L=G.get(k);try{const r=await fetch('/api/bars',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),symbol:L[0].sym,start:Math.min(...L.map(t=>t.et))-36*3600,end:Math.max(...L.map(t=>t.xt))+3600})}),d=await r.json();if(d.error)throw new Error(d.error);pbars[k]=d.bars||[]}catch(e){errs++;first=first||e.message;pbars[k]=[]}done++;say(`Loading candles: ${done} of ${tot} days${errs?` (${errs} failed)`:''}...`)}};
+  await Promise.all([work(),work(),work()]);say('Analysing...');await new Promise(r=>setTimeout(r,20));
+  const F=new Map(),cov={ok:0,gap:0,nobars:0,other,err:first};
+  for(const [k,t] of D){const B=pbars[(t.sym||'MNQ')+'|'+t.day];if(!B||!B.length){cov.nobars++;continue}const f=paFeat(t,B,PA.P);if(f.skip){cov[f.skip]++;continue}F.set(k,f);cov.ok++}
+  const mk=(t,f,ppc)=>({...f,t,ppc,dol:net(t)}),scs=[];
+  for(const n of names){const rows=[];for(const t of by[n]){const f=F.get(paKey(t));if(f)rows.push(mk(t,f,net(t)/(+t.size||1)))}scs.push(paScope(n,rows,false))}
+  const grp=new Map();names.forEach(n=>by[n].forEach(t=>{const k=paKey(t);if(!F.has(k))return;if(!grp.has(k))grp.set(k,[]);grp.get(k).push(net(t)/(+t.size||1))}));
+  const crow=[];for(const [k,v] of grp)crow.push(mk(D.get(k),F.get(k),paAvg(v)));
+  if(names.length>1)scs.push(paScope('All accounts combined',crow,true));paFinish(scs);
+  PA.res={scs,cov,names,dup:names.reduce((a,n)=>a+by[n].length,0)-D.size};PA.scope=scs[scs.length-1].name;PA.pat=-1;paRender();say('')}
+ catch(e){say('Analysis failed: '+e.message)}PA.busy=0}
+function togPaAcct(i){const n=acctNames()[i];if(!PA.sel)PA.sel=acctNames();const k=PA.sel.indexOf(n);k>=0?PA.sel.splice(k,1):PA.sel.push(n);paRender()}
+function paPickScope(i){PA.scope=PA.res.scs[i].name;PA.pat=-1;paRender()}
+function paPickPat(k){PA.pat=PA.pat==k?-1:k;paRender();const e=$('pasel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'})}
+function paOpen(ix){if(ix>=0)show(ix)}
+/* --- showing the results --- */
+const pv=p=>p<.001?'&lt;0.001':p.toFixed(3),stCls=s=>({'Confirmed edge':'ce','Probable edge':'pe','Weak lead':'qe','Confirmed leak':'cl','Probable leak':'pl','Weak warning':'ql'}[s]||'ne'),stB=s=>`<span class="sb ${stCls(s)}">${s}</span>`;
+function paMini(r){const A=r.A,a=Math.max(0,r.si-8),b=Math.min(A.length-1,r.xa+2),sl=A.slice(a,b+1),W=260,H=130,hi=Math.max(...sl.map(x=>x.high),r.t.ep,r.t.xp,r.lvl?r.lvl.p:-1e9),lo=Math.min(...sl.map(x=>x.low),r.t.ep,r.t.xp,r.lvl?r.lvl.p:1e9),Y=v=>6+(hi-v)/((hi-lo)||1)*(H-12),bw=W/sl.length,cx=i=>(i+.5)*bw,up=$('cup').value,dn=$('cdn').value;let g='';
+ if(r.lvl)g+=`<line x1="0" x2="${W}" y1="${Y(r.lvl.p).toFixed(1)}" y2="${Y(r.lvl.p).toFixed(1)}" stroke="#b388ff" stroke-dasharray="5 3"/>`;
  sl.forEach((x,i)=>{const c=x.close>=x.open?up:dn,x0=cx(i);g+=`<line x1="${x0.toFixed(1)}" x2="${x0.toFixed(1)}" y1="${Y(x.high).toFixed(1)}" y2="${Y(x.low).toFixed(1)}" stroke="${c}"/><rect x="${(x0-bw*.33).toFixed(1)}" y="${Y(Math.max(x.open,x.close)).toFixed(1)}" width="${(bw*.66).toFixed(1)}" height="${Math.max(1,Math.abs(Y(x.open)-Y(x.close))).toFixed(1)}" fill="${c}"/>`});
- const ei=r.idx-a,xi=r.xi-a;
- g+=`<line x1="0" x2="${W}" y1="${Y(r.t.ep).toFixed(1)}" y2="${Y(r.t.ep).toFixed(1)}" stroke="#2196f3" stroke-dasharray="3 3"/><circle cx="${cx(ei).toFixed(1)}" cy="${Y(r.t.ep).toFixed(1)}" r="4.5" fill="#2196f3" stroke="#fff"/><circle cx="${cx(xi).toFixed(1)}" cy="${Y(r.t.xp).toFixed(1)}" r="4.5" fill="#ff9800" stroke="#fff"/>`;
+ const sg=sl[r.si-a];if(sg)g+=`<rect x="${(cx(r.si-a)-bw*.5).toFixed(1)}" y="2" width="${bw.toFixed(1)}" height="${H-4}" fill="none" stroke="#fff" stroke-opacity=".55" stroke-dasharray="2 2"/>`;
+ g+=`<circle cx="${cx(r.ei-a).toFixed(1)}" cy="${Y(r.t.ep).toFixed(1)}" r="4.5" fill="#2196f3" stroke="#fff"/><circle cx="${cx(r.xa-a).toFixed(1)}" cy="${Y(r.t.xp).toFixed(1)}" r="4.5" fill="#ff9800" stroke="#fff"/>`;
  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="background:#0f1115;border-radius:6px">${g}</svg>`}
+function paPatRows(list,showRep){return list.map(e=>{const s=e.st,i=PA.res.scs.find(x=>x.name==PA.scope).pats.indexOf(e);return `<tr class="cl" onclick="paPickPat(${i})"><td style="max-width:430px;white-space:normal">${e.pair?'<span class="mu">combo</span> ':e.fam=='Your method'?'<span class="mu">your method</span> ':''}${esc(e.k).replace('  +  ',' <b>and</b> ')}</td><td>${s.n}</td><td>${(s.wr*100).toFixed(0)}%</td><td class="${s.mean>=0?'w':'l'}"><b>${usd(s.mean)}</b></td><td class="mu">${usd(s.lo)} to ${usd(s.hi)}</td><td>${pv(e.status.includes('leak')?s.pNeg:s.pPos)}</td><td>${pv(e.status.includes('leak')?e.qNeg:e.qPos)}</td><td class="mu">${e.h[0].n?usd(e.h[0].mean):'-'} / ${e.h[1].n?usd(e.h[1].mean):'-'}</td><td>${showRep&&e.rep&&e.rep.tot>=2?`${e.rep[e.status.includes('leak')?'neg':'pos']} of ${e.rep.tot}`:'-'}</td><td>${stB(e.status)}</td></tr>`}).join('')}
+function paPatTable(list,title,showRep,empty){return `<div class="cd2" style="overflow-x:auto;margin-bottom:14px"><h3>${title}</h3><table class="rt"><tr><th>Pattern</th><th>Trades</th><th>Win %</th><th>Avg $ per contract</th><th>95% range</th><th>p (luck)</th><th>q (after many tests)</th><th>1st half / 2nd half</th><th>${showRep?'Accounts agreeing':''}</th><th>Verdict</th></tr>${list.length?paPatRows(list.slice(0,12),showRep):`<tr><td colspan="10" class="mu" style="padding:12px">${empty}</td></tr>`}</table></div>`}
+function paChecks(sc){const R=sc.rows,names=['Traded WITH your bias','At a support/resistance level','Price had extended before entry','Doji or spinning top/bottom signal candle'],ch=(k)=>{const y=R.filter(r=>r.c[k]).map(r=>r.ppc),n=R.filter(r=>!r.c[k]).map(r=>r.ppc),a=edgeStats(y),b=edgeStats(n),w=welch(y,n);return `<tr><td>${names[k]}</td><td>${a.n}</td><td class="${a.mean>=0?'w':'l'}">${a.n?usd(a.mean):'-'}</td><td>${b.n}</td><td class="${b.mean>=0?'w':'l'}">${b.n?usd(b.mean):'-'}</td><td>${w?usd(w.diff):'-'}</td><td>${w?pv(w.p):'-'}</td><td>${!w?'-':w.p<.05?(w.diff>0?'<b class="w">Helps</b>':'<b class="l">Hurts</b>'):w.p<.2?'<span class="mu">Maybe</span>':'<span class="mu">Not shown</span>'}</td></tr>`},
+ cnt=[4,3,2,1,0].map(m=>{const v=R.filter(r=>r.met==m).map(r=>r.ppc),a=edgeStats(v);return `<tr><td>${m} of 4 checks met</td><td>${a.n}</td><td>${(a.wr*100).toFixed(0)}%</td><td class="${a.mean>=0?'w':'l'}">${a.n?usd(a.mean):'-'}</td><td class="mu">${a.n>1?usd(a.lo)+' to '+usd(a.hi):'-'}</td><td>${a.n>1?pv(a.pPos):'-'}</td></tr>`}).join('');
+ return `<div class="cd2" style="margin-bottom:14px"><h3>Your four checks: bias, support/resistance, extension, doji / spinning top</h3><table class="rt" style="margin-bottom:14px"><tr><th>Setup</th><th>Trades</th><th>Win %</th><th>Avg $ per contract</th><th>95% range</th><th>p (luck)</th></tr>${cnt}</table>
+ <table class="rt"><tr><th>Does this check matter?</th><th>Trades with it</th><th>Avg $/contract</th><th>Trades without</th><th>Avg $/contract</th><th>Difference</th><th>p (luck)</th><th>Verdict</th></tr>${[0,1,2,3].map(ch).join('')}</table></div>`}
+function paVerdict(sc){const a=sc.all,E=sc.edges.filter(e=>e.status!='Weak lead'),Lk=sc.leaks.filter(e=>e.status!='Weak warning'),top=sc.edges[0];
+ let h=`<b>${sc.N} trades.</b> On average you made <b class="${a.mean>=0?'w':'l'}">${usd(a.mean)}</b> per contract per trade (95% range ${usd(a.lo)} to ${usd(a.hi)}). `;
+ h+=a.mean>0&&a.pPos<.05?'<b class="w">Statistically profitable</b>: the chance this is just luck is under 5%.':a.mean>0?`Positive, but there is about a ${(a.pPos*100).toFixed(0)}% chance this is luck, so it is <b>not proven</b>.`:`<b class="l">Negative</b>${a.pNeg<.05?' and unlikely to be bad luck.':', though not yet clearly different from zero.'}`;
+ h+=E.length?`<br><br><b class="w">Patterns with real evidence of an edge:</b><ul style="margin:6px 0 0;padding-left:20px">${E.slice(0,4).map(e=>`<li style="margin-bottom:4px">${esc(e.k).replace('  +  ',' <b>and</b> ')}: ${e.st.n} trades, ${usd(e.st.mean)} per contract, ${stB(e.status)}</li>`).join('')}</ul>`:`<br><br><b>No pattern has been proven to have an edge yet.</b>${top?` The closest is "${esc(top.k).replace('  +  ',' and ')}" (${top.st.n} trades, ${usd(top.st.mean)} per contract, ${(top.st.pPos*100).toFixed(0)}% chance of luck)${needN(top)?`; at this strength you would need about <b>${needN(top)}</b> trades of it to prove it (you have ${top.st.n})`:''}.`:' There is nothing positive worth following yet.'}`;
+ if(Lk.length)h+=`<br><br><b class="l">Patterns that really lose you money (avoid or cut size):</b><ul style="margin:6px 0 0;padding-left:20px">${Lk.slice(0,3).map(e=>`<li style="margin-bottom:4px">${esc(e.k).replace('  +  ',' <b>and</b> ')}: ${e.st.n} trades, ${usd(e.st.mean)} per contract, ${stB(e.status)}</li>`).join('')}</ul>`;return h}
+function paRender(){const box=$('pt'),P=PA.P,all=acctNames(),res=PA.res;if(cmp.data&&!PA.sel)PA.sel=all.slice();
+ const chips=cmp.data?all.map((n,i)=>{const on=(PA.sel||all).includes(n),c=accCol(n);return `<span class="chip ${on?'':'off'}" style="${on?`border-color:${c};background:${c}22`:'opacity:.55'}" onclick="togPaAcct(${i})"><i class="dot" style="background:${c}"></i>${esc(n)}</span>`}).join(''):'<span class="mu">Press Analyze to load your accounts.</span>',
+  o=(v,l,c)=>`<option value="${v}" ${String(v)==String(c)?'selected':''}>${l}</option>`,
+  head=`<div class="dh2"><div><h2 style="margin:0">Patterns: do you have a real edge?</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">Tests your own method on every account separately and on all accounts together: bias, support/resistance, a price extension, then a doji or spinning top/bottom. Only candles that had closed before you entered are used. Copy trades are counted once in the combined result.</div></div><div style="display:flex;gap:8px;align-items:center"><button class="on" onclick="paRun()">${res?'Re-run':'Analyze'}</button></div></div>
+  <div class="cd2" style="margin-bottom:14px;display:flex;flex-direction:column;gap:12px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><b>Accounts</b>${chips}</div>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center" class="mu"><label style="flex-direction:row;align-items:center;gap:6px">Candles <select id="pa_tf">${o(1,'1-minute',P.tf)}${o(5,'5-minute',P.tf)}${o(15,'15-minute',P.tf)}</select></label>
+  <label style="flex-direction:row;align-items:center;gap:6px">Extension: at least <input class="pin" id="pa_ext" type="number" min="5" step="5" value="${P.extPts}" style="width:64px"> points within <input class="pin" id="pa_k" type="number" min="2" max="20" value="${P.extK}" style="width:54px"> candles</label>
+  <label style="flex-direction:row;align-items:center;gap:6px">Level tolerance <input class="pin" id="pa_tol" type="number" min="1" step="1" value="${P.tol}" style="width:58px"> points</label>
+  <label style="flex-direction:row;align-items:center;gap:6px">Bias <select id="pa_bias">${o('dayopen','Price above/below the day open (18:00 NY)',P.bias)}${o('prevclose','Price above/below the previous close',P.bias)}${o('trend4h','Direction of the last 4 hours',P.bias)}</select></label>
+  <label style="flex-direction:row;align-items:center;gap:6px">Min trades per pattern <input class="pin" id="pa_min" type="number" min="5" value="${P.minN}" style="width:58px"></label></div><div id="pastat" class="mu"></div></div>`;
+ if(!res){box.innerHTML=head+'<div class="cd2 mu" style="padding:30px;line-height:1.8">Press <b>Analyze</b>. The app downloads the candles around your trades from TopstepX (your login must be set in Settings), reads your four checks for every trade, then tests which patterns really pay, for each account and combined.</div>';return}
+ const sc=res.scs.find(x=>x.name==PA.scope)||res.scs[res.scs.length-1],cv=res.cov,
+  rowsT=res.scs.map((x,i)=>{const a=x.all,best=x.edges[0],ok=a.mean>0&&a.pPos<.05;return `<tr class="cl" ${x.name==sc.name?'style="background:#1a2030"':''} onclick="paPickScope(${i})"><td>${x.comb?'<b>':''}${esc(x.name)}${x.comb?'</b> <span class="mu">(copy trades once)</span>':''}</td><td>${x.N}</td><td>${(a.wr*100).toFixed(0)}%</td><td class="${a.mean>=0?'w':'l'}"><b>${usd(a.mean)}</b></td><td class="mu">${x.N>1?usd(a.lo)+' to '+usd(a.hi):'-'}</td><td>${x.N>1?pv(a.pPos):'-'}</td><td>${x.N<10?'<span class="mu">too few trades</span>':ok?'<b class="w">Profitable (proven)</b>':a.mean>0?'<span class="mu">Positive, not proven</span>':'<span class="l">Not profitable</span>'}</td><td style="white-space:normal;max-width:360px">${best?esc(best.k).replace('  +  ',' and ')+' '+stB(best.status):'<span class="mu">none</span>'}</td></tr>`}).join(''),
+  r5=sc.rows.filter(r=>r.hasAfter),W=sc.rows.filter(r=>r.ppc>0),Ls=sc.rows.filter(r=>r.ppc<0),lw=Ls.filter(r=>r.hasAfter),ww=W.filter(r=>r.hasAfter),
+  rv=lw.length?lw.filter(r=>r.revEntry).length/lw.length:null,left=ww.length?ww.filter(r=>r.after>=Math.abs(r.pts)).length/ww.length:null,av=a=>a.length?paAvg(a).toFixed(1)+' pts':'-',
+  chip2=(l,v)=>`<span class="chip2"><span class="mu">${l}</span> <b>${v}</b></span>`,
+  sE=sc.edges.filter(e=>e.status!='Weak lead'),wE=sc.edges.filter(e=>e.status=='Weak lead'),sL=sc.leaks.filter(e=>e.status!='Weak warning'),wL=sc.leaks.filter(e=>e.status=='Weak warning');
+ let ex='';const sp=PA.pat>=0&&sc.pats[PA.pat];
+ if(sp){const rs=sp.rs.slice().sort((a,b)=>b.ppc-a.ppc),pick=[...rs.slice(0,6),...rs.slice(-6)].filter((r,i,a)=>a.indexOf(r)===i);
+  ex=`<div class="cd2" id="pasel" style="margin-bottom:14px;border-color:#4c8dff"><h3>${esc(sp.k).replace('  +  ',' <b>and</b> ')} <span class="mu">| ${sp.st.n} trades | blue dot = entry, orange dot = exit, dashed box = signal candle, purple line = level | best and worst examples</span></h3><div style="display:flex;flex-wrap:wrap;gap:12px">`+
+  pick.map(r=>{const ix=trades.indexOf(r.t);return `<div style="width:260px"><div ${ix>=0?`onclick="paOpen(${ix})" style="cursor:pointer"`:''}>${paMini(r)}</div><div class="mu" style="font-size:12px">${fmt(r.t.et)} | ${r.t.long?'LONG':'SHORT'} | <b class="${r.ppc>=0?'w':'l'}">${usd(r.ppc)}</b> per contract${ix>=0?' | click to open':''}</div></div>`}).join('')+'</div></div>'}
+ box.innerHTML=head+`<div class="strip">${chip2('Accounts tested',res.names.length)}${chip2('Trades read',sc.N)}${chip2('Candles missing',cv.nobars+cv.gap)}${res.dup>0?chip2('Duplicate copy trades merged in the combined result',res.dup):''}${cv.other?chip2('Skipped (not MNQ)',cv.other):''}</div>
+ <div class="cd2" style="overflow-x:auto;margin-bottom:14px"><h3>Each account and all combined <span class="mu">(click a row to look inside it)</span></h3><table class="rt"><tr><th>Account</th><th>Trades</th><th>Win %</th><th>Avg $ per contract</th><th>95% range</th><th>p (luck)</th><th>Overall</th><th>Strongest pattern found</th></tr>${rowsT}</table></div>
+ <div class="cd2" style="margin-bottom:14px;border-color:#6d5efc"><h3 style="font-size:16px">${esc(sc.name)}: what the evidence says</h3><div style="font-size:14px;line-height:1.7">${paVerdict(sc)}</div></div>
+ ${paChecks(sc)}${ex}${paPatTable(sE,'Patterns with real evidence of making you money',sc.comb,'No pattern has real evidence of an edge yet. That is a normal and honest answer with a limited number of trades.')}${paPatTable(sL,'Patterns with real evidence of losing you money',sc.comb,'No pattern has real evidence of a leak yet.')}
+ <details class="cd2" style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:600">Weak leads and weak warnings (${wE.length+wL.length}): expected from luck alone, do not trade on these</summary><div class="mu" style="margin:8px 0;line-height:1.7">When hundreds of patterns are tried, a trader with no edge at all still finds some that look good. In my tests on simulated no-edge traders, at least one such lead appeared in over 80% of the analyses. Use these only to decide what to keep recording and testing.</div>${paPatTable(wE,'Weak leads',sc.comb,'None.')}${paPatTable(wL,'Weak warnings',sc.comb,'None.')}</details>
+ <div class="cd2" style="margin-bottom:14px"><h3>Entries and exits, from the candles</h3><div class="strip" style="margin:0">${chip2('Avg drawdown on winners',av(W.map(r=>r.mae)))}${chip2('Avg drawdown on losers',av(Ls.map(r=>r.mae)))}${chip2('Avg best open profit, winners',av(W.map(r=>r.mfe)))}${chip2('Avg best open profit, losers',av(Ls.map(r=>r.mfe)))}${rv==null?'':chip2('Losers where price got back to my entry within 15 min',(rv*100).toFixed(0)+'%')}${left==null?'':chip2('Winners where price kept going past my exit',(left*100).toFixed(0)+'%')}</div></div>
+ <details class="cd2"><summary style="cursor:pointer;font-weight:600">How to read this, and how the edge test works</summary><div class="mu" style="line-height:1.8;margin-top:8px"><b>Avg $ per contract</b> is your net result divided by contracts, so a 10-lot day and a 1-lot day count equally. <b>95% range</b>: the true average is probably somewhere in it; if it includes zero, there is no proof of an edge. <b>p (luck)</b>: the chance of a result this good if you had no edge at all. <b>q</b>: the same after allowing for the fact that hundreds of patterns were tested (many would look good by pure luck). <b>1st half / 2nd half</b>: your older and newer trades must both agree. <b>Accounts agreeing</b> (combined view): how many accounts show the same direction. <b>Confirmed edge</b> needs 30+ trades, a luck chance under 1%, a corrected q under 2%, both halves positive, and most accounts agreeing. <b>Probable</b> needs 20+ trades and q under 20% with the newer half positive. <b>Weak lead</b> or <b>Weak warning</b> means only that luck is under 5% before correcting for all the patterns tried, so treat it as something to watch, not as proof. The checks of your own method (bias, level, extension, doji, spinning top, the setup score) are tested as one small group, which needs less proof than the blind search over combinations, so your own ideas get a fair chance. Candidates are only ever corrected within their own group. <b>How reliable is this?</b> I tested the rules on 1,000 simulated traders with no edge at all per trade count: a Confirmed edge appeared by mistake in about 1 to 3% of analyses and a Probable edge in about 10 to 11%. With 400 trades, a real edge of $100 per contract on 8% of trades was found 84% of the time. With under about 150 trades per account, only large edges can be proven, so use the combined view and keep adding trades. These tests assume trades are independent and not wildly skewed. Setup checks: bias uses the method chosen above, a level is the previous day high/low, the day high/low before the move, or a swing level touched at least twice; an extension is the chosen number of points within the chosen candles; doji = body 10% or less of the candle, spinning top/bottom = body 30% or less with wicks on both sides. These are my reading of your method, so change the numbers above until they match how you see the chart.</div></details>`}
+function showPatterns(){setView('pat');paRender();st('')}
 
-async function paRun(){
- if(PA.busy)return;if(needLogin()){needKey();return}
- PA.busy=1;const box=$('pt'),say=m=>{const e=$('pastat');if(e)e.textContent=m};
- try{
-  let T;const src=$('pasrc')?$('pasrc').value:'log';PA.src=src;
-  if(src=='all'){say('Loading all saved accounts...');await loadAccts();const seen=new Set();T=[];for(const n of Object.keys(cmp.data||{}))for(const t of cmp.data[n]){const k=[t.et,t.xt,t.ep,t.xp,t.long].join('|');if(seen.has(k))continue;seen.add(k);T.push(t)}}
-  else T=trades.slice();
-  if(!T.length){say('Load a trade CSV first.');PA.busy=0;return}
-  const G=new Map();for(const t of T){const k=(t.sym||'MNQ')+'|'+t.day;if(!G.has(k))G.set(k,[]);G.get(k).push(t)}
-  const keys=[...G.keys()].filter(k=>!pbars[k]);let done=0,errs=0,first='';
-  const work=async()=>{while(keys.length){const k=keys.pop(),L=G.get(k);
-    try{const r=await fetch('/api/bars',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),symbol:L[0].sym,start:Math.min(...L.map(t=>t.et))-5*3600,end:Math.max(...L.map(t=>t.xt))+3600})}),d=await r.json();
-     if(d.error)throw new Error(d.error);pbars[k]=d.bars||[]}catch(e){errs++;first=first||e.message;pbars[k]=[]}
-    done++;say(`Loading candles: ${done} of ${done+keys.length} days${errs?` (${errs} failed)`:''}...`)}};
-  const total=keys.length;await Promise.all([work(),work(),work()]);
-  const rows=[],cov={ok:0,gap:0,nobars:0,err:first};
-  for(const t of T){const B=pbars[(t.sym||'MNQ')+'|'+t.day];if(!B||!B.length){cov.nobars++;continue}const r=paFeat(t,B);if(r.skip){cov[r.skip]++;continue}rows.push(r);cov.ok++}
-  PA.rows=rows;PA.cov=cov;PA.n=T.length;PA.table=paMine(rows);PA.sel=-1;paRender();say('')
- }catch(e){say('Analysis failed: '+e.message)}
- PA.busy=0}
-
-function paPick(i){PA.sel=i;paRender();const e=$('pasel');if(e)e.scrollIntoView({behavior:'smooth',block:'start'})}
-function paOpen(i){if(i>=0)show(i)}
-function paTable(list,title,good){
- const rel=r=>`<span class="chip ${r=='Solid lead'?'on':''}" style="${r=='Weak'?'opacity:.6':''}">${r}</span>`;
- return `<div class="cd2" style="overflow-x:auto;margin-bottom:14px"><h3>${title}</h3><table class="rt"><tr><th>Pattern (what the candles looked like)</th><th>Trades</th><th>Win %</th><th>Avg $</th><th>Avg pts</th><th>Net</th><th>PF</th><th>Avg hold</th><th>Both halves agree</th><th>Reliability</th></tr>`+
- (list.length?list.map(e=>{const s=e.st,i=PA.table.indexOf(e);return `<tr class="cl" onclick="paPick(${i})"><td style="max-width:520px;white-space:normal">${e.pair?'<span class="mu">combo</span> ':''}${esc(e.k)}</td><td>${s.n}</td><td>${(s.w/s.n*100).toFixed(0)}%</td><td class="${s.avg>=0?'w':'l'}">${usd(s.avg)}</td><td class="${s.pts>=0?'w':'l'}">${s.pts>=0?'+':''}${s.pts.toFixed(1)}</td><td class="${s.net>=0?'w':'l'}"><b>${usd(s.net)}</b></td><td>${s.pf==null?'-':s.pf.toFixed(2)}</td><td>${s.hold.toFixed(1)}m</td><td>${e.cons==null?'-':e.cons?'yes':'no'}</td><td>${rel(e.rel)}</td></tr>`}).join(''):`<tr><td colspan="10" class="mu">Nothing with at least ${PA.minN} trades.</td></tr>`)+'</table></div>'}
-
-function paPat(e){return esc(e.k).replace('  +  ',' <b>and</b> ')}
-function paTop(list,max){const out=[];for(const e of list){if(e.rel=='Weak')continue;const set=new Set(e.rs);
- if(out.every(o=>{let c=0;for(const r of o.rs)if(set.has(r))c++;return c/Math.min(o.rs.length,e.rs.length)<.6}))out.push(e);if(out.length>=max)break}return out}
-function paLine(e,N){const s=e.st,share=s.n/N,pf=s.pf==null?'n/a':s.pf.toFixed(2),
- kind=s.hold<3?'quick trades (held about '+s.hold.toFixed(1)+' min)':'held about '+s.hold.toFixed(1)+' min',
- cond=share>=.3?` <span class="mu">This covers ${(share*100).toFixed(0)}% of all your trades, so it describes the market you were in more than a specific setup.</span>`:'',
- size=Math.abs(s.pts)>.01&&Math.sign(s.pts)!==Math.sign(s.avg)?` <span class="l">Careful: per contract it goes the other way, so position size is driving the dollar result.</span>`:'';
- return `<li style="margin-bottom:6px"><b>${paPat(e)}</b><br>${s.n} trades, ${(s.w/s.n*100).toFixed(0)}% won, ${usd(s.net)} net, profit factor ${pf}, ${kind}.${cond}${size}</li>`}
-function paConclusions(R,goodAll,badAll){
- const bs=paStats(R),N=R.length,pf=bs.pf==null?0:bs.pf,
-  verdict=pf>=1.3?'You are profitable overall':pf>=1.05?'You are slightly profitable, but the edge is thin':pf>=.95?'You are at about breakeven':'You are losing overall',
-  g=paTop(goodAll,3),b=paTop(badAll,3);
- let skipTxt='';if(b.length){const u=new Set();b.forEach(e=>e.rs.forEach(r=>u.add(r)));const rm=paSum([...u].map(r=>net(r.t)));
-  skipTxt=`<li style="margin-bottom:6px">In hindsight, skipping the ${b.length} losing pocket${b.length>1?'s':''} above would have removed ${u.size} trades worth ${usd(rm)} and moved your net from <b>${usd(bs.net)}</b> to <b class="${bs.net-rm>=0?'w':'l'}">${usd(bs.net-rm)}</b>. This is looking backwards at the same data, so expect less in real trading, but it shows where the leak is.</li>`}
- const WN=R.filter(r=>net(r.t)>0),LS=R.filter(r=>net(r.t)<0),lw=LS.filter(r=>r.hasAfter),ww=WN.filter(r=>r.hasAfter),
-  rv=lw.length?lw.filter(r=>r.revEntry).length/lw.length:null,left=ww.length?ww.filter(r=>r.after>=Math.abs(r.pts)).length/ww.length:null,
-  aw=paAvg(WN.map(r=>r.pts)),lm=paAvg(LS.map(r=>r.mfe)),ex=[];
- if(rv!=null)ex.push(rv>=.4?`In <b>${(rv*100).toFixed(0)}%</b> of your losing trades, price came back to your entry within 15 minutes after you were out. Your stops may be too tight, or you are being shaken out just before the move works.`:rv<.25?`Only ${(rv*100).toFixed(0)}% of your losers came back to your entry afterwards, so your stops are mostly doing their job.`:`${(rv*100).toFixed(0)}% of your losers came back to your entry within 15 minutes. That is a middle result, so the stops are neither clearly too tight nor clearly fine.`);
- if(left!=null)ex.push(left>=.4?`In <b>${(left*100).toFixed(0)}%</b> of your winners, price kept going further than your win within 15 minutes. You may be taking profit too early.`:`Only ${(left*100).toFixed(0)}% of your winners kept running past your exit, so you are not leaving much behind on winners.`);
- if(aw>0&&lm>=.6*aw)ex.push(`Your losing trades were in profit by about <b>${lm.toFixed(1)} points</b> at their best, while your average winner makes ${aw.toFixed(1)} points. Many losers were winners first, which points to giving profits back.`);
- const nS=PA.table.filter(e=>e.rel=='Solid lead').length,nP=PA.table.filter(e=>e.rel=='Possible').length,nW=PA.table.filter(e=>e.rel=='Weak').length;
- return `<div class="cd2" style="margin-bottom:14px;border-color:#6d5efc"><h3 style="font-size:16px">What this means, in plain words</h3>
- <div style="font-size:14px;line-height:1.7"><p style="margin:0 0 10px"><b>The big picture.</b> Across ${N} trades, ${verdict.toLowerCase()}: ${(bs.w/bs.n*100).toFixed(0)}% win rate, profit factor ${bs.pf==null?'n/a':bs.pf.toFixed(2)}, net ${usd(bs.net)}. ${goodAll.length&&badAll.length?'Your trades split into pockets that win and pockets that lose, and they partly cancel each other out. That is useful, because it means improving results is about <b>doing more of the winning pockets and less of the losing ones</b>, not about learning a new strategy.':''}</p>
- <div style="margin:0 0 4px"><b class="w">Candle patterns that worked for you (keep and look for these)</b></div>${g.length?`<ul style="margin:0 0 10px;padding-left:20px">${g.map(e=>paLine(e,N)).join('')}</ul>`:'<div class="mu" style="margin:0 0 10px">No pattern is both profitable and reliable enough yet.</div>'}
- <div style="margin:0 0 4px"><b class="l">Candle patterns that cost you money (avoid, or trade smaller)</b></div>${b.length?`<ul style="margin:0 0 10px;padding-left:20px">${b.map(e=>paLine(e,N)).join('')}${skipTxt}</ul>`:'<div class="mu" style="margin:0 0 10px">No losing pattern is reliable enough yet.</div>'}
- ${ex.length?`<div style="margin:0 0 4px"><b>Your stops and exits, from the candles</b></div><ul style="margin:0 0 10px;padding-left:20px">${ex.map(x=>`<li style="margin-bottom:6px">${x}</li>`).join('')}</ul>`:''}
- <div style="margin:0 0 4px"><b>How far to trust this</b></div><ul style="margin:0 0 10px;padding-left:20px"><li style="margin-bottom:6px">Of the patterns tested, ${nS} are a "Solid lead", ${nP} are "Possible" and ${nW} are "Weak". Only rely on Solid leads, and only after you check the example charts yourself.</li>
- <li style="margin-bottom:6px">Rows overlap: the same trade can sit in several patterns, so do not add the rows together. The summary above picks patterns that barely overlap.</li>
- <li style="margin-bottom:6px">Dollar results favour trades you took with more contracts. The "Avg pts" column removes that: if it disagrees with "Avg $", the pattern may just be your bigger size.</li>
- <li style="margin-bottom:6px">Many patterns are tested at once, so some will look good by luck. Keep adding trades and re-run; a real pattern keeps showing up.</li></ul>
- <div style="margin:0 0 4px"><b>What to do with this</b></div><ol style="margin:0;padding-left:20px"><li style="margin-bottom:4px">Click the top winning and losing rows and look at the example candles. Do they match what you remember doing?</li><li style="margin-bottom:4px">For one week, only add a rule: avoid the biggest losing pattern (or cut size on it). Do not change anything else.</li><li>Re-run the analysis after the week and see if that pocket improved.</li></ol></div>
- <details style="margin-top:12px"><summary class="mu" style="cursor:pointer">What the columns mean</summary><div class="mu" style="line-height:1.7;margin-top:6px"><b>Trades</b>: how many trades had that pattern. <b>Win %</b>: share that made money. <b>Avg $</b>: average profit per trade. <b>Avg pts</b>: average points per contract (size-neutral). <b>Net</b>: total dollars. <b>PF (profit factor)</b>: dollars won divided by dollars lost; above 1 is profit, 1.5+ is good, below 1 is losing. <b>Avg hold</b>: how long the trades lasted. <b>Both halves agree</b>: the older and newer half of your history gave the same result. <b>Reliability</b>: Solid lead = 25+ trades and both halves agree; Possible = 12+ trades; Weak = too few or inconsistent.</div></details></div>`}
-function paRender(){
- const box=$('pt'),R=PA.rows,bs=R.length?paStats(R):null,c=PA.cov;
- const head=`<div class="dh2"><div><h2 style="margin:0">Price-action patterns</h2><div class="mu" style="margin-top:4px">Finds the candle patterns before your entries that repeat in your wins and losses. Uses only candles that had closed before you entered.</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="pasrc"><option value="log" ${PA.src!='all'?'selected':''}>This log only</option><option value="all" ${PA.src=='all'?'selected':''}>All saved accounts (duplicates removed)</option></select><button class="on" onclick="paRun()">${R.length?'Re-run':'Analyze'}</button></div></div><div id="pastat" class="mu" style="margin-bottom:10px"></div>`;
- if(!R.length){box.innerHTML=head+`<div class="cd2 mu" style="padding:30px;line-height:1.7">${PA.n?`No trade had usable candles (${c.nobars} without candle data, ${c.gap} with gaps in the data).${c.err?'<br>First error: '+esc(c.err):''}`:'Click <b>Analyze</b>. It downloads the 1-minute candles around your trades from TopstepX (needs your login in Settings), then ranks the patterns.'}</div>`;return}
- const goodAll=PA.table.filter(e=>e.st.net>0).sort((a,b)=>b.st.net-a.st.net),badAll=PA.table.filter(e=>e.st.net<0).sort((a,b)=>a.st.net-b.st.net),good=goodAll.slice(0,12),bad=badAll.slice(0,12);
- const WN=R.filter(r=>net(r.t)>0),LS=R.filter(r=>net(r.t)<0),lw=LS.filter(r=>r.hasAfter),ww=WN.filter(r=>r.hasAfter),
-  rv=lw.length?lw.filter(r=>r.revEntry).length/lw.length:null,left=ww.length?ww.filter(r=>r.after>=Math.abs(r.pts)).length/ww.length:null,
-  avgp=a=>a.length?paAvg(a):0,usedMae=avgp(WN.map(r=>r.mae)),
-  chips=(l,v)=>`<span class="chip2"><span class="mu">${l}</span> <b>${v}</b></span>`;
- let sel='';
- if(PA.sel>=0&&PA.table[PA.sel]){const e=PA.table[PA.sel],rs=e.rs.slice().sort((a,b)=>net(b.t)-net(a.t)),pick=[...rs.slice(0,6),...rs.slice(-6)].filter((r,i,a)=>a.indexOf(r)===i).sort((a,b)=>a.t.et-b.t.et);
-  sel=`<div class="cd2" id="pasel" style="margin-bottom:14px;border-color:#4c8dff"><h3>${esc(e.k)} <span class="mu">| ${e.st.n} trades | ${usd(e.st.net)} | blue dot = entry, orange dot = exit | up to 12 examples (best and worst)</span></h3><div style="display:flex;flex-wrap:wrap;gap:12px">`+
-  pick.map(r=>{const ix=trades.indexOf(r.t);return `<div style="width:240px"><div ${ix>=0?`onclick="paOpen(${ix})" style="cursor:pointer"`:''}>${paMini(r)}</div><div class="mu" style="font-size:12px">${fmt(r.t.et)} | ${r.t.long?'LONG':'SHORT'} | <b class="${net(r.t)>=0?'w':'l'}">${usd(net(r.t))}</b>${ix>=0?' | click to open':''}</div></div>`}).join('')+'</div></div>'}
- box.innerHTML=head+`<div class="strip">${chips('Trades analysed',R.length+' of '+PA.n)}${chips('Win rate',(bs.w/bs.n*100).toFixed(0)+'%')}${chips('Net',usd(bs.net))}${chips('Profit factor',bs.pf==null?'-':bs.pf.toFixed(2))}${c.nobars||c.gap?chips('Skipped',`${c.nobars} no candles, ${c.gap} data gaps`):''}</div>
- ${paConclusions(R,goodAll,badAll)}
- ${sel}${paTable(good,'Patterns that made you money',1)}${paTable(bad,'Patterns that lost you money',0)}
- <div class="cd2" style="margin-bottom:14px"><h3>Entries and exits (from the candles)</h3><div class="strip" style="margin:0">${chips('Avg drawdown on winners',avgp(WN.map(r=>r.mae)).toFixed(1)+' pts')}${chips('Avg drawdown on losers',avgp(LS.map(r=>r.mae)).toFixed(1)+' pts')}${chips('Avg best open profit, winners',avgp(WN.map(r=>r.mfe)).toFixed(1)+' pts')}${chips('Avg best open profit, losers',avgp(LS.map(r=>r.mfe)).toFixed(1)+' pts')}${rv==null?'':chips('Losers where price got back to my entry within 15 min',(rv*100).toFixed(0)+'%')}${left==null?'':chips('Winners where price kept going further than my win',(left*100).toFixed(0)+'%')}</div><div class="mu" style="margin-top:8px;line-height:1.6">A high "got back to my entry" % means stops are often too tight or too early. A high "kept going" % means you are exiting winners early. Losers whose best open profit was large mean you had a winner and let it turn.</div></div>`;
- if(!PA.busy&&$('pastat'))$('pastat').textContent=''}
-function showPatterns(){syncNote();setView('pat');paRender();st('Patterns | analysis of the candles before your entries')}
-
+try{if(localStorage.winlen)$('winlen').value=localStorage.winlen}catch(e){}
 loadLogs();setView('dash');renderDash();
 </script></body></html>"""
 
@@ -1095,7 +1128,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v27 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v30 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
