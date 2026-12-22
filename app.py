@@ -466,7 +466,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v38</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v40</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -533,7 +533,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v38</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v40</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -1394,7 +1394,7 @@ function drMake(k,pt){const s={id:Date.now()+Math.random(),k,pts:[pt],c:DR.col,w
 function drFinish(sh){const k=sh.k;if(k=='long'||k=='short'){const E=sh.pts[0],S=sh.pts[1],T=[E[0],E[1]+(E[1]-S[1])*2];sh.pts=[E,[E[0],S[1]],T,[E[0]+12*PM.cur.s,E[1]]]}else if(k=='chan'&&sh.pts.length>3)sh.pts=sh.pts.slice(0,3);
  if(k=='brush'){const P=sh.pts;if(P.length>200){const q=[];const st=(P.length-1)/199;for(let i=0;i<200;i++)q.push(P[Math.round(i*st)]);sh.pts=q}}
  delete sh.i;DR.draft=null;if(k=='measure'){DR.meas=sh}else{drPush();PM.dr.push(sh);DR.sel=sh.id;pmDirty()}if(!DR.keep||k=='measure')DR.tool='cursor';drUI()}
-function drDown(e){if(e.button!==0||!PM.cur)return;const [x,y]=drXY(e);if(!drIn(x,y))return;const t=DR.tool;
+function drDown(e){if(e.button!==0||!PM.cur)return;if(e.target.closest&&e.target.closest('#pm_leg'))return;const [x,y]=drXY(e);if(!drIn(x,y))return;const t=DR.tool;
  if(t!='cursor'){e.stopPropagation();e.preventDefault();DR.meas=null;const pt=drPt(x,y,true);
   if(t=='brush'){DR.draft={id:0,k:'brush',pts:[pt],c:DR.col,w:DR.w,ls:DR.ls};DR.drag={mode:'brush'};DR.dirty=1;return}
   if(DR_N[t]==1){const s=drMake(t,pt);if(t=='text'){const v=prompt('Text note:','');if(!v){return}s.txt=v}drFinish(s);return}
@@ -1638,6 +1638,59 @@ plot(f, "Fast", color=color.orange, linewidth=2)
 plot(s, "Slow", color=color.blue, linewidth=2)
 plotshape(ta.crossover(f, s), "Up", shape.triangleup, location.belowbar, color.green, size=size.small)
 plotshape(ta.crossunder(f, s), "Down", shape.triangledown, location.abovebar, color.red, size=size.small)`],
+['Spinning top at resistance after a bull move',`//@version=5
+indicator("Spinning top at resistance after a bull move", overlay=true)
+spinBody = input.float(30, "Spinning top: body at most this % of the candle range", minval=1)
+wickMin  = input.float(20, "Spinning top: each wick at least this % of the range", minval=1)
+incDoji  = input.bool(true, "Also count doji candles")
+lookback = input.int(4, "Bull move: candles to look back (before the signal candle)", minval=1)
+minRise  = input.float(30, "Bull move: price rose at least this many points", minval=1)
+needBull = input.bool(true, "The candle right before must be a green candle")
+tol      = input.float(10, "Near resistance: within this many points", minval=0)
+useSwing = input.bool(true, "Resistance: recent swing highs")
+useDay   = input.bool(true, "Resistance: high of the day so far (from 18:00 NY)")
+usePrev  = input.bool(true, "Resistance: previous day high")
+showLvl  = input.bool(true, "Draw the resistance levels")
+showAll  = input.bool(false, "Also mark other spinning tops in grey")
+
+// resistance levels
+newDay = hour == 18 and hour[1] != 18
+var float dayH = na
+var float prevH = na
+if newDay
+    prevH := dayH
+    dayH := high
+else
+    dayH := math.max(nz(dayH, high), high)
+ph = ta.pivothigh(high, 5, 5)
+var float swA = na
+var float swB = na
+if not na(ph)
+    swB := swA
+    swA := ph
+near(level) => not na(level) and math.abs(high - level) <= tol
+atRes = (useSwing and (near(swA) or near(swB))) or (useDay and near(dayH[1])) or (usePrev and near(prevH))
+
+// bull move before the candle
+rise = close[1] - open[lookback]
+bullMove = rise >= minRise and (not needBull or close[1] > open[1])
+
+// the candle itself
+rng = high - low
+body = math.abs(close - open)
+upW = high - math.max(open, close)
+dnW = math.min(open, close) - low
+bodyPct = rng > 0 ? body / rng * 100 : 100
+isDoji = bodyPct <= 10
+isSpin = rng > 0 and bodyPct <= spinBody and upW / rng * 100 >= wickMin and dnW / rng * 100 >= wickMin and (incDoji or not isDoji)
+signal = isSpin and bullMove and atRes
+
+plotshape(signal, "Spinning top at resistance", shape.triangledown, location.abovebar, color.orange, text="ST", size=size.small)
+plotshape(showAll and isSpin and not signal, "Other spinning top", shape.circle, location.abovebar, color.gray, size=size.tiny)
+bgcolor(signal ? color.new(color.orange, 85) : na)
+plot(showLvl and useSwing ? swA : na, "Swing high", color=color.new(color.orange, 40), style=plot.style_linebr)
+plot(showLvl and useDay ? dayH : na, "Day high", color=color.new(color.purple, 40), style=plot.style_linebr)
+plot(showLvl and usePrev ? prevH : na, "Previous day high", color=color.new(color.yellow, 40), style=plot.style_linebr)`],
 ['Doji / spinning top finder',`//@version=5
 indicator("Doji / spinning top", overlay=true)
 dojiBody = input.float(10, "Doji: body is at most this % of the range", minval=1)
@@ -1736,7 +1789,9 @@ function piRefresh(){const C=PM.cur;if(!C||!PI.loaded)return;piClear();const dat
  pmApplyMarkers();piLegend();piList();DR.dirty=1}
 function pmApplyMarkers(){const C=PM.cur;if(!C)return;C.se.setMarkers([...(C.lcm||[]),...PI.mk].sort((a,b)=>a.time-b.time))}
 function piDrawBg(g,PW,PH){if(!PI.bg.length||!PM.cur)return;const ts=PM.cur.ch.timeScale(),r=ts.getVisibleLogicalRange();if(!r)return;const a=Math.max(0,Math.floor(r.from)-1),b=Math.min(PM.cur.data.length-1,Math.ceil(r.to)+1);for(const arr of PI.bg){for(let i=a;i<=b;i++){const c=arr[i];if(!c)continue;const x0=ts.logicalToCoordinate(i-.5),x1=ts.logicalToCoordinate(i+.5);if(x0==null||x1==null)continue;g.fillStyle=c;g.fillRect(x0,0,Math.max(1,x1-x0+.5),PH)}}}
-function piLegend(){const el=$('pm_leg');if(!el)return;el.innerHTML=PI.list.filter(x=>x.on&&PI.res[x.id]&&!PI.res[x.id].err&&PI.res[x.id].meta.overlay).map(x=>{const r=PI.res[x.id],last=r.plots.map(P=>{let v=NaN;for(let i=P.v.length-1;i>=0;i--)if(!isNaN(P.v[i])){v=P.v[i];break}return`<span style="color:${P.color0}">${isNaN(v)?'':pmF(v)}</span>`}).join(' ');return`<div>${esc(x.name)} ${last}</div>`}).join('')}
+function piLegend(){const el=$('pm_leg');if(!el)return;const eye=on=>`<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px">${on?'<path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"/><circle cx="10" cy="10" r="2.3"/>':'<path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"/><path d="M3 17L17 3"/>'}</svg>`;
+ el.innerHTML=PI.list.map(x=>{const r=PI.res[x.id],vals=x.on&&r&&!r.err&&r.meta.overlay?r.plots.map(P=>{let v=NaN;for(let i=P.v.length-1;i>=0;i--)if(!isNaN(P.v[i])){v=P.v[i];break}return`<span style="color:${P.color0}">${isNaN(v)?'':pmF(v)}</span>`}).join(' '):'',bad=x.on&&r&&r.err;
+  return`<div style="pointer-events:auto;display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:1px 6px;border-radius:5px;background:rgba(15,17,21,.55);${x.on?'':'opacity:.5;text-decoration:line-through'}" onclick="piOn('${x.id}',${!x.on})" title="${x.on?'Click to hide this indicator':'Click to show this indicator'}"><span style="color:${x.on?'#cfd3dc':'#8b93a7'}">${eye(x.on)}</span><span${bad?' class="l"':''}>${esc(x.name)}${r&&r.meta&&!r.meta.overlay&&x.on?' <span class="mu">(pane below)</span>':''}</span> ${vals}${bad?' <span class="l">error</span>':''}</div>`}).join('<br>')}
 function piToggle(){PI.open=!PI.open;$('pi_panel').style.display=PI.open?'block':'none';piList()}
 function piList(){const el=$('pi_panel'),btn=$('pi_btn');if(btn)btn.textContent='Indicators ('+PI.list.filter(x=>x.on).length+')';if(!el||!PI.open)return;
  el.innerHTML=(PI.list.length?PI.list.map(x=>{const r=PI.res[x.id],err=x.on&&r&&r.err;return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #1c2230"><input type="checkbox" ${x.on?'checked':''} onchange="piOn('${x.id}',this.checked)"><b>${esc(x.name)}</b>${err?`<span class="l" style="font-size:12px">Error: ${esc(r.err)}</span>`:''}<span style="flex:1"></span><button onclick="piCfg('${x.id}')" title="Settings">Settings</button><button onclick="piEdit('${x.id}')" title="Edit the code">Edit code</button><button onclick="piDel('${x.id}')" title="Remove">Remove</button></div>${PI.cfg==x.id?piInputs(x):''}`}).join(''):'<div class="mu" style="padding:6px 0">No indicators yet.</div>')+`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="on" onclick="piEdit(null)">+ New Pine Script</button><select onchange="piAddEx(this.value);this.selectedIndex=0"><option value="">Add an example...</option>${PI_EX.map((e,k)=>`<option value="${k}">${esc(e[0])}</option>`).join('')}</select></div>`}
@@ -1784,7 +1839,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v38 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v40 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
