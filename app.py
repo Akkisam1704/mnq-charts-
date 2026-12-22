@@ -407,16 +407,46 @@ class H(BaseHTTPRequestHandler):
             st = datetime.fromtimestamp(b["start"], timezone.utc)
             en = datetime.fromtimestamp(b["end"], timezone.utc)
             tried, d = [], {}
-            for cid, cname in candidates(tok, b.get("symbol"), st):
-                tried.append(cname or cid)
-                d = api("/api/History/retrieveBars", tok, {
+            sym = b.get("symbol")
+            when = st if sym else min(en, datetime.now(timezone.utc))
+
+            def fetch(cid):
+                return api("/api/History/retrieveBars", tok, {
                     "contractId": cid, "live": False, "startTime": st.isoformat(),
                     "endTime": en.isoformat(), "unit": 2, "unitNumber": 1,
                     "limit": 20000, "includePartialBar": False})
-                if d.get("bars"):
-                    c = {"name": cname or cid}
-                    break
+
+            cands = candidates(tok, sym, when)
+            c = None
+            if sym:
+                for cid, cname in cands:
+                    tried.append(cname or cid)
+                    d = fetch(cid)
+                    if d.get("bars"):
+                        c = {"name": cname or cid}
+                        break
             else:
+                # no contract given (e.g. the Plan tab): of the two likeliest contracts, use the one with the NEWEST candles,
+                # so an expired contract that stops at its expiry date is never shown as "latest"
+                best = None
+                for cid, cname in cands[:2]:
+                    tried.append(cname or cid)
+                    dd = fetch(cid)
+                    bb = dd.get("bars") or []
+                    if bb:
+                        last = max(x["t"] for x in bb)
+                        if not best or last > best[0]:
+                            best = (last, dd, cname or cid)
+                if not best:
+                    for cid, cname in cands[2:]:
+                        tried.append(cname or cid)
+                        dd = fetch(cid)
+                        if dd.get("bars"):
+                            best = ("", dd, cname or cid)
+                            break
+                if best:
+                    d, c = best[1], {"name": best[2]}
+            if not c:
                 raise Exception("No data from any contract tried: " + ", ".join(tried))
             bars = [{"time": int(datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp()),
                      "open": x["o"], "high": x["h"], "low": x["l"], "close": x["c"]}
@@ -428,7 +458,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v35</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v36</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -495,7 +525,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v35</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v36</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -1399,7 +1429,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v35 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v36 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
