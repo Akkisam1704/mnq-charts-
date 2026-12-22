@@ -237,6 +237,14 @@ def ai_review(b):
 
 
 def plan_api(path, b):
+    if path == "/api/plan_ind_get":
+        return {"list": kv_get("indicators:main") or []}
+    if path == "/api/plan_ind_set":
+        lst = [x for x in (b.get("list") or []) if isinstance(x, dict)][:40]
+        for x in lst:
+            x["code"] = str(x.get("code", ""))[:60000]
+        kv_set("indicators:main", lst)
+        return {"ok": True}
     pre = "plan:"
     if path == "/api/plan_list":
         return {"plans": {k[len(pre):]: v for k, v in kv_items(pre).items() if k.startswith(pre)}}
@@ -449,7 +457,7 @@ class H(BaseHTTPRequestHandler):
             if not c:
                 raise Exception("No data from any contract tried: " + ", ".join(tried))
             bars = [{"time": int(datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp()),
-                     "open": x["o"], "high": x["h"], "low": x["l"], "close": x["c"]}
+                     "open": x["o"], "high": x["h"], "low": x["l"], "close": x["c"], "volume": x.get("v") or 0}
                     for x in (d.get("bars") or [])]
             bars.sort(key=lambda x: x["time"])
             out, code = {"contract": c.get("name"), "bars": bars}, 200
@@ -458,7 +466,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v36</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v38</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -525,7 +533,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v36</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v38</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -1227,7 +1235,7 @@ const pmNyAt=(D,h,m)=>{const L=Date.parse(D+'T00:00:00Z')/1000+h*3600+m*60;let u
  pmEnd=()=>Math.min(Math.floor(Date.now()/1000),PM.asof=='open'?pmNyAt(PM.date,9,30):pmNyAt(PM.date,17,0)),
  pmTm=(s,tz)=>new Intl.DateTimeFormat('en-GB',{timeZone:tz,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(s*1000)),
  pmF=v=>v==null?'-':(+v).toFixed(2);
-function pmAgg(b,m){const s=m*60,o=[],nc={};for(const x of b){const h=Math.floor(x.time/3600);nc[h]??=off(PM_NY,h*3600000);const u=Math.floor((x.time+nc[h]-64800)/s)*s+64800-nc[h],L=o[o.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close}else o.push({u,open:x.open,high:x.high,low:x.low,close:x.close})}return o}
+function pmAgg(b,m){const s=m*60,o=[],nc={};for(const x of b){const h=Math.floor(x.time/3600);nc[h]??=off(PM_NY,h*3600000);const u=Math.floor((x.time+nc[h]-64800)/s)*s+64800-nc[h],L=o[o.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close;L.v+=x.volume||0}else o.push({u,open:x.open,high:x.high,low:x.low,close:x.close,v:x.volume||0})}return o}
 function pmLevels(B,D,end){const open=pmNyAt(D,9,30),hl=(a,b)=>{const q=B.filter(x=>x.time>=a&&x.time<b);return q.length?{hi:Math.max(...q.map(x=>x.high)),lo:Math.min(...q.map(x=>x.low)),close:q[q.length-1].close,n:q.length}:null};
  let pd=null,pdD='';for(let k=1;k<=6&&!pd;k++){const d=pmAdd(D,-k);if(pmWk(d))continue;const r=hl(pmNyAt(d,9,30),pmNyAt(d,16,0));if(r&&r.n>=120){pd=r;pdD=d}}
  return{on:hl(pmNyAt(pmAdd(D,-1),18,0),Math.min(end,open)),pd,pdD}}
@@ -1243,19 +1251,19 @@ function pmShow(){if(!PM.sum)return;const S=PM.sum,tz=$('disptz').value;
  document.querySelectorAll('#pm_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==PM.tf));pmDraw()}
 function pmTf(k){PM.tf=k;try{localStorage.pmTf=k}catch(e){}pmShow()}
 function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('disptz').value,oc={},up=$('cup').value,dn=$('cdn').value,lc=S.out[k].lc,el=$('pm_ch'),lv=PM.lv;
- const data=c.map(x=>{const h=Math.floor(x.u/3600);oc[h]??=off(dz,h*3600000);return{time:x.u+oc[h],open:x.open,high:x.high,low:x.low,close:x.close,u:x.u}});
+ const data=c.map(x=>{const h=Math.floor(x.u/3600);oc[h]??=off(dz,h*3600000);return{time:x.u+oc[h],open:x.open,high:x.high,low:x.low,close:x.close,u:x.u,v:x.v}});
  let C=PM.cur;const fresh=!C||C.tf!=k||!PM.ch;
- if(fresh){if(PM.ch){try{PM.ch.remove()}catch(e){}}const W=Math.max(500,el.clientWidth||700),ch=PM.ch=LightweightCharts.createChart(el,{width:W,height:520,layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:13},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:6}}),
+ if(fresh){if(PM.ch){try{PM.ch.remove()}catch(e){}}const W=Math.max(500,el.clientWidth||700),ch=PM.ch=LightweightCharts.createChart(el,{width:W,height:pmH(),layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:13},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:84},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:6}}),
   se=ch.addCandlestickSeries({upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderUpColor:up,borderDownColor:dn,borderVisible:false});C=PM.cur={tf:k,ch,se,lines:[]}}
  C.data=data;C.us=data.map(x=>x.u);C.s=PM_TF[k]*60;C.se.setData(data);C.lines.forEach(l=>{try{C.se.removePriceLine(l)}catch(e){}});C.lines=[];
  const pl=(p,col,t,ls)=>{if(p!=null)C.lines.push(C.se.createPriceLine({price:p,color:col,lineStyle:ls??2,lineWidth:1,title:t}))};
- if(lc){pl(lc.close,'#4c8dff','Last '+k+' close',0);const d=data.find(x=>x.u==lc.u);C.se.setMarkers(d?[{time:d.time,position:'aboveBar',color:'#4c8dff',shape:'arrowDown',text:'Last close '+pmF(lc.close)}]:[])}else C.se.setMarkers([]);
+ if(lc){pl(lc.close,'#4c8dff','Last '+k+' close',0);const d=data.find(x=>x.u==lc.u);C.lcm=d?[{time:d.time,position:'aboveBar',color:'#4c8dff',shape:'arrowDown',text:'Last close '+pmF(lc.close)}]:[]}else C.lcm=[];
  if(lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
- if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}DR.dirty=1}
+ if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}pmApplyMarkers();piRefresh();DR.dirty=1}
 function pmFill(){const p=PM.plan||{pre:{},eod:{}},pr=p.pre||{},ed=p.eod||{};PM.dr=JSON.parse(JSON.stringify(p.draw||[]));DR.sel=null;DR.undo=[];DR.redo=[];DR.draft=null;DR.meas=null;DR.dirty=1;const v=(i,x)=>{if($(i))$(i).value=x||''};v('pm_lvl',pr.levels);v('pm_plan',pr.plan);v('pm_obs',pr.obs);v('pm_what',ed.what);v('pm_concl',ed.concl);v('pm_next',ed.next);
  document.querySelectorAll('#pm_bias button').forEach(b=>b.classList.toggle('on',b.dataset.k==pr.bias));document.querySelectorAll('#pm_fol button').forEach(b=>b.classList.toggle('on',b.dataset.k==ed.followed));
  $('pm_snap').innerHTML=pr.snap?`<div class="mu" style="font-size:12px;margin-top:4px">What you saw when you last saved this (${pmTm(pr.snap.ts,'Asia/Kolkata')} IST): price <b>${pmF(pr.snap.price)}</b> | ${Object.keys(pr.snap.closes).map(k=>k+' <b>'+pmF(pr.snap.closes[k])+'</b>').join(' | ')}</div>`:'';
- const prev=Object.keys(PM.all).filter(d=>d<PM.date&&PM.all[d].eod&&PM.all[d].eod.next).sort().pop();$('pm_rem').innerHTML=prev?`<div class="cd2" style="border-color:#ffb74d;margin-bottom:10px;padding:10px 14px"><div class="mu">Note to yourself from ${dlab(prev)}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(PM.all[prev].eod.next)}</div></div>`:'';$('pm_sv').textContent=p.upd?'Saved '+pmTm(p.upd,'Asia/Kolkata')+' IST':'Not saved yet'}
+ const prev=Object.keys(PM.all).filter(d=>d<PM.date&&PM.all[d].eod&&PM.all[d].eod.next).sort().pop();$('pm_rem').innerHTML=prev?`<div class="cd2" style="border-color:#ffb74d;margin-bottom:10px;padding:10px 14px"><div class="mu">Note to yourself from ${dlab(prev)}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(PM.all[prev].eod.next)}</div></div>`:'';$('pm_sv').textContent=p.upd?'Saved '+pmTm(p.upd,'Asia/Kolkata')+' IST':'Not saved yet';pmNoteUI()}
 function pmPickB(k){const b=document.querySelector('#pm_bias button.on');const same=b&&b.dataset.k==k;document.querySelectorAll('#pm_bias button').forEach(x=>x.classList.toggle('on',!same&&x.dataset.k==k));pmDirty()}
 function pmPickF(k){const b=document.querySelector('#pm_fol button.on');const same=b&&b.dataset.k==k;document.querySelectorAll('#pm_fol button').forEach(x=>x.classList.toggle('on',!same&&x.dataset.k==k));pmDirty()}
 function pmDirty(){PM.dirty=1;$('pm_sv').textContent='Typing...';clearTimeout(PM.tm);PM.tm=setTimeout(pmSave,900)}
@@ -1276,14 +1284,20 @@ function pmBuild(){PM.date=pmToday();try{PM.tf=localStorage.pmTf||PM.tf}catch(e)
  <div class="cd2" style="margin-bottom:14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center"><button onclick="pmStep(-1)">&larr; Previous day</button><b id="pm_dl" style="min-width:150px;text-align:center">${dlab(PM.date)}</b><input type="date" id="pm_d" class="pin" value="${PM.date}" style="width:140px" onchange="pmGo(this.value)"><button onclick="pmStep(1)">Next day &rarr;</button>
  <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Candles up to <select id="pm_a" onchange="PM.asof=this.value;pmBars()"><option value="latest">The latest (now)</option><option value="open">NY open, 9:30</option></select></label><button onclick="pmBars()">Refresh</button><span id="pm_s" class="mu"></span></div>
  <div id="pm_strip" class="strip" style="margin-top:0"></div><div id="pm_lv" class="strip" style="margin-top:0"></div>
- <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div id="pm_tf" style="display:flex;gap:6px;margin-bottom:8px">${Object.keys(PM_TF).map(k=>`<button data-k="${k}" onclick="pmTf('${k}')">${k}</button>`).join('')}<span class="mu" style="align-self:center;margin-left:8px">Blue line = last closed candle. Purple = overnight high/low. Orange = previous day high/low.</span></div>
- <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px" class="mu">Drawing colour <input type="color" id="dr_c" value="#4c8dff" onchange="drStyle()" style="width:34px;height:26px;padding:0;border:0;background:none"> <select id="dr_w" onchange="drStyle()"><option value="1">Thin</option><option value="2" selected>Normal</option><option value="3">Thick</option><option value="4">Extra thick</option></select> <select id="dr_l" onchange="drStyle()"><option value="0">Solid</option><option value="1">Dashed</option></select> <button onclick="drCopyPrev()">Copy drawings from my last saved day</button><span>Drawings save with each day's plan. Pick a tool on the left, or press Alt+T for a trend line, Alt+H horizontal line.</span></div><div style="display:flex;gap:8px;align-items:flex-start">${drToolbar()}<div id="pm_wrap" style="position:relative;flex:1;min-width:0"><div id="pm_ch" style="width:100%;height:520px"></div><canvas id="pm_cv" style="position:absolute;left:0;top:0;pointer-events:none;z-index:5"></canvas></div></div></div>
- <div class="cd2" style="flex:0 1 460px;min-width:320px"><div id="pm_rem"></div><h3 style="font-size:15px;margin:0">Before the NY open</h3><div class="mu" style="margin:8px 0 4px">My bias</div><div id="pm_bias" style="display:flex;gap:6px;flex-wrap:wrap">${PM_BIAS.map(k=>`<button data-k="${k}" onclick="pmPickB('${k}')">${k}</button>`).join('')}</div>${ta('pm_lvl','Key levels I am watching',64,'Support, resistance, where I expect reactions')}${ta('pm_plan','My plan: what I will trade, and what I will NOT trade',110,'If price does X at level Y, I will... I will not trade if...')}${ta('pm_obs','What I observe (structure, overnight, news)',110,'')}<div id="pm_snap"></div>
+ <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap"><div id="pm_tf" style="display:flex;gap:6px">${Object.keys(PM_TF).map(k=>`<button data-k="${k}" onclick="pmTf('${k}')">${k}</button>`).join('')}</div><span class="mu" style="margin-left:8px">Blue line = last closed candle. Purple = overnight high/low. Orange = previous day high/low.</span><button id="pm_nb" onclick="pmNotes()" style="margin-left:auto" title="Open or hide the notes panel (Alt+N)">Notes</button></div>
+ <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px" class="mu">Drawing colour <input type="color" id="dr_c" value="#4c8dff" onchange="drStyle()" style="width:34px;height:26px;padding:0;border:0;background:none"> <select id="dr_w" onchange="drStyle()"><option value="1">Thin</option><option value="2" selected>Normal</option><option value="3">Thick</option><option value="4">Extra thick</option></select> <select id="dr_l" onchange="drStyle()"><option value="0">Solid</option><option value="1">Dashed</option></select> <button onclick="drCopyPrev()">Copy drawings from my last saved day</button><span>Drawings save with each day's plan. Pick a tool on the left, or press Alt+T for a trend line, Alt+H horizontal line.</span></div>
+ <div style="margin-bottom:10px"><button id="pi_btn" onclick="piToggle()">Indicators (0)</button> <span class="mu">Write your own indicators in Pine Script and add them to this chart.</span><div id="pi_panel" class="cd2" style="display:none;margin-top:8px;padding:10px 14px"></div></div><div style="display:flex;gap:8px;align-items:flex-start">${drToolbar()}<div id="pm_wrap" style="position:relative;flex:1;min-width:0"><div id="pm_ch" style="width:100%;height:560px"></div><canvas id="pm_cv" style="position:absolute;left:0;top:0;pointer-events:none;z-index:5"></canvas><div id="pm_leg" style="position:absolute;left:10px;top:8px;z-index:6;pointer-events:none;font-size:12px;color:#cfd3dc;line-height:1.5;text-shadow:0 0 4px #000"></div><div id="pm_panes"></div></div></div></div>
+ <div class="cd2" id="pm_notes" style="flex:0 1 460px;min-width:320px;display:none"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><b>Notes for this day</b><button onclick="pmNotes()">Hide &rsaquo;</button></div><div id="pm_rem"></div><h3 style="font-size:15px;margin:0">Before the NY open</h3><div class="mu" style="margin:8px 0 4px">My bias</div><div id="pm_bias" style="display:flex;gap:6px;flex-wrap:wrap">${PM_BIAS.map(k=>`<button data-k="${k}" onclick="pmPickB('${k}')">${k}</button>`).join('')}</div>${ta('pm_lvl','Key levels I am watching',64,'Support, resistance, where I expect reactions')}${ta('pm_plan','My plan: what I will trade, and what I will NOT trade',110,'If price does X at level Y, I will... I will not trade if...')}${ta('pm_obs','What I observe (structure, overnight, news)',110,'')}<div id="pm_snap"></div>
  <h3 style="font-size:15px;margin:22px 0 0;border-top:1px solid #232938;padding-top:14px">End of the day</h3><div class="mu" style="margin:8px 0 4px">Did I follow my plan?</div><div id="pm_fol" style="display:flex;gap:6px">${PM_FOL.map(k=>`<button data-k="${k}" onclick="pmPickF('${k}')">${k}</button>`).join('')}</div>${ta('pm_what','What happened (observations)',110,'')}${ta('pm_concl','Conclusions: what I did right, what I would change',110,'')}${ta('pm_next','Note to myself for the next session (shown at the top of tomorrow\'s plan)',64,'')}<div id="pm_sv" class="mu" style="margin-top:10px"></div></div></div>
  <div class="cd2" style="margin-top:14px;overflow-x:auto"><h3>Past plans and reviews <span class="mu">(click a day to open it)</span></h3><div id="pm_h"></div></div>`;
- PM.built=1;PM.dr=[];drInit();setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden)pmBars()},60000)}
-async function showPlan(){setView('plan');if(!PM.built)pmBuild();st('');await pmLoadPlan();if(!PM.sum)pmBars();else pmShow()}
-new ResizeObserver(()=>{if(curView=='plan'&&PM.ch&&$('pm_ch').clientWidth>300){PM.ch.resize($('pm_ch').clientWidth,520,true);DR.dirty=1}}).observe($('right'));
+ PM.built=1;PM.dr=[];try{PM.nopen=localStorage.pmNo=='1'}catch(e){}pmNoteUI();new ResizeObserver(()=>pmFit()).observe($('pm_wrap'));$('pm_ch').style.height=pmH()+'px';drInit();document.body.insertAdjacentHTML('beforeend',piModalHtml());setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden)pmBars()},60000)}
+async function showPlan(){setView('plan');if(!PM.built)pmBuild();st('');if(!PI.loaded)piLoad();await pmLoadPlan();if(!PM.sum)pmBars();else pmShow()}
+const pmH=()=>Math.max(560,Math.min(1000,innerHeight-110));
+function pmFit(){if(curView!='plan'||!PM.ch||!$('pm_ch'))return;const w=$('pm_ch').clientWidth;if(w<300)return;$('pm_ch').style.height=pmH()+'px';PM.ch.resize(w,pmH(),true);PI.panes.forEach(p=>p.ch.resize(w,150,true));DR.dirty=1}
+function pmNotes(on){PM.nopen=on===undefined||on===null||typeof on=='object'?!PM.nopen:on;try{localStorage.pmNo=PM.nopen?'1':'0'}catch(e){}pmNoteUI();setTimeout(pmFit,30)}
+function pmNoteUI(){const n=$('pm_notes'),b=$('pm_nb');if(!n)return;n.style.display=PM.nopen?'block':'none';const p=PM.plan,has=p&&JSON.stringify([p.pre&&[p.pre.bias,p.pre.levels,p.pre.plan,p.pre.obs],p.eod&&[p.eod.followed,p.eod.what,p.eod.concl,p.eod.next]]).replace(/[\[\]",null]/g,'').length>0;b.textContent=(PM.nopen?'Hide notes \u203a':'\u270e Notes')+(has&&!PM.nopen?'  \u2022':'');b.classList.toggle('on',!!PM.nopen)}
+window.addEventListener('keydown',e=>{if(curView=='plan'&&e.altKey&&e.key.toLowerCase()=='n'){e.preventDefault();pmNotes()}});
+new ResizeObserver(()=>pmFit()).observe($('right'));
 /* ===== DRAWING TOOLS on the Plan chart (TradingView style) ===== */
 const DR={tool:'cursor',draft:null,sel:null,mag:0,hide:0,lock:0,keep:0,col:'#4c8dff',w:2,ls:0,undo:[],redo:[],drag:null,sig:'',meas:null,dirty:1,pw:0,th:0};
 const DR_N={trend:2,ray:2,ext:2,hline:1,hray:1,vline:1,rect:2,chan:3,fib:2,long:2,short:2,measure:2,text:1,arrow:2,brush:0},DR_FIB=[0,.236,.382,.5,.618,.786,1];
@@ -1371,7 +1385,7 @@ function drShape(g,sh,PW,PH,selected){const P=sh.pts.map(drPx);if(!P.length||P.s
  if(selected&&k!='measure'){g.setLineDash([]);g.lineWidth=1.5;const hs=(k=='brush')?[P[0],P[P.length-1]]:(k=='hline'||k=='vline'||k=='hray'||k=='text')?[A]:P;for(const q of hs){g.fillStyle='#fff';g.strokeStyle=c;g.beginPath();g.arc(q.x,q.y,5,0,7);g.fill();g.stroke()}}}
 function drRender(){const cv=$('pm_cv');if(!cv||!PM.cur)return;const wr=$('pm_ch'),W=wr.clientWidth,H=wr.clientHeight,dpr=devicePixelRatio||1;if(cv.width!=Math.round(W*dpr)||cv.height!=Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+'px';cv.style.height=H+'px'}
  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);DR.pw=drPW();DR.th=drTH();const PW=W-DR.pw,PH=H-DR.th;g.save();g.beginPath();g.rect(0,0,PW,PH);g.clip();
- if(!DR.hide)for(const sh of PM.dr)drShape(g,sh,PW,PH,sh.id==DR.sel&&DR.tool=='cursor');if(DR.draft)drShape(g,DR.draft,PW,PH,false);if(DR.meas)drShape(g,DR.meas,PW,PH,false);g.restore()}
+ piDrawBg(g,PW,PH);if(!DR.hide)for(const sh of PM.dr)drShape(g,sh,PW,PH,sh.id==DR.sel&&DR.tool=='cursor');if(DR.draft)drShape(g,DR.draft,PW,PH,false);if(DR.meas)drShape(g,DR.meas,PW,PH,false);g.restore()}
 function drLoop(){if(curView=='plan'&&PM.cur&&PM.built&&$('pm_cv')){const c=PM.cur,r=c.ch.timeScale().getVisibleLogicalRange(),sg=(r?r.from.toFixed(2)+'|'+r.to.toFixed(2):'')+'|'+(c.se.coordinateToPrice(0)||0).toFixed(3)+'|'+(c.se.coordinateToPrice(400)||0).toFixed(3)+'|'+$('pm_ch').clientWidth;if(sg!=DR.sig||DR.dirty){DR.sig=sg;DR.dirty=0;drRender()}}requestAnimationFrame(drLoop)}
 /* mouse */
 function drXY(e){const r=$('pm_ch').getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}
@@ -1410,6 +1424,347 @@ function drKey(e){if(curView!='plan'||!PM.cur)return;const tg=e.target&&e.target
  else if(e.altKey){const m={t:'trend',h:'hline',v:'vline',r:'rect',f:'fib'}[e.key.toLowerCase()];if(m){e.preventDefault();drTool(m)}}}
 function drDbl(e){const [x,y]=drXY(e),s=[...PM.dr].reverse().find(s=>s.k=='text'&&drBody(s,x,y,0,0));if(s&&!DR.lock){const v=prompt('Edit text note:',s.txt||'');if(v!=null){drPush();s.txt=v;pmDirty();DR.dirty=1}}}
 function drInit(){const w=$('pm_wrap');w.addEventListener('mousedown',drDown,true);w.addEventListener('dblclick',drDbl);window.addEventListener('mousemove',drMove);window.addEventListener('mouseup',drUp);window.addEventListener('keydown',drKey);drUI();requestAnimationFrame(drLoop)}
+/* ===== PINE SCRIPT (subset) interpreter ===== */
+const PN_COL={red:'#F23645',green:'#089981',blue:'#2962FF',orange:'#FF9800',yellow:'#FDD835',white:'#FFFFFF',black:'#000000',gray:'#787B86',purple:'#9C27B0',aqua:'#00BCD4',lime:'#00E676',teal:'#00897B',navy:'#311B92',maroon:'#880E4F',fuchsia:'#E040FB',olive:'#808000',silver:'#B2B5BE'};
+class PineErr extends Error{constructor(m,ln){super((ln?'Line '+ln+': ':'')+m);this.ln=ln}}
+function pnStrip(L){let q=null;for(let i=0;i<L.length;i++){const c=L[i];if(q){if(c=='\\')i++;else if(c==q)q=null}else if(c=='"'||c=="'")q=c;else if(c=='/'&&L[i+1]=='/')return L.slice(0,i)}return L}
+function pnDepth(s){let q=null,d=0;for(let i=0;i<s.length;i++){const c=s[i];if(q){if(c=='\\')i++;else if(c==q)q=null}else if(c=='"'||c=="'")q=c;else if(c=='('||c=='[')d++;else if(c==')'||c==']')d--}return d}
+const pnOpener=t=>/^(if|for|while|else|switch)\b/.test(t)||/=>\s*$/.test(t);
+function pnLines(code){const raw=code.replace(/\r/g,'').split('\n'),out=[];
+ for(let k=0;k<raw.length;k++){const L=pnStrip(raw[k]);if(!L.trim())continue;const ind=L.match(/^[ \t]*/)[0].replace(/\t/g,'    ').length,txt=L.trim(),prev=out[out.length-1];
+  const endOp=prev&&/([+\-*\/%<>=?:,(&|]|\band|\bor)$/.test(prev.txt)&&!/=>$/.test(prev.txt),startOp=/^(\?|:(?!=)|and\b|or\b|[+\-*\/%<>,)\]]|==|!=|=(?!>))/.test(txt)&&!/^(\+=|-=|\*=|\/=|%=)/.test(txt);
+  if(prev&&(pnDepth(prev.txt)>0||endOp||startOp&&ind>prev.ind||ind>prev.ind&&!pnOpener(prev.txt)&&prev.txt!='')){prev.txt+=' '+txt}else out.push({ind,txt,ln:k+1})}
+ return out}
+function pnTok(s,ln){const t=[];let i=0;const n=s.length;
+ while(i<n){const c=s[i];if(c==' '||c=='\t'){i++;continue}
+  if(c=='"'||c=="'"){let j=i+1,v='';while(j<n&&s[j]!=c){if(s[j]=='\\'){j++;v+=s[j]=='n'?'\n':s[j]}else v+=s[j];j++}if(j>=n)throw new PineErr('Unclosed string',ln);t.push({k:'str',v,ln});i=j+1;continue}
+  if(c=='#'){const m=/^#[0-9a-fA-F]{3,8}/.exec(s.slice(i));if(!m)throw new PineErr("Unexpected '#'",ln);t.push({k:'str',v:m[0],ln});i+=m[0].length;continue}
+  let m=/^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(s.slice(i));if(m&&(/[0-9]/.test(c)||c=='.')){t.push({k:'num',v:parseFloat(m[0]),ln});i+=m[0].length;continue}
+  m=/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/.exec(s.slice(i));if(m){t.push({k:'id',v:m[0],ln});i+=m[0].length;continue}
+  const two=s.substr(i,2);if([':=','==','!=','<=','>=','=>','+=','-=','*=','/=','%='].includes(two)){t.push({k:'op',v:two,ln});i+=2;continue}
+  if('+-*/%<>=?:,()[].'.includes(c)){t.push({k:'op',v:c,ln});i++;continue}
+  throw new PineErr("Unexpected character '"+c+"'",ln)}
+ return t}
+let PN_ID=0;
+function pnParse(code){const lines=pnLines(code);let p=0;
+ const TYPES=new Set(['int','float','bool','string','color','line','label','box','series','simple','const']);
+ function expr(tk,ln){let i=0;const pk=()=>tk[i],nx=()=>tk[i++],isOp=v=>tk[i]&&tk[i].k=='op'&&tk[i].v==v,isId=v=>tk[i]&&tk[i].k=='id'&&tk[i].v==v,E=m=>{throw new PineErr(m,ln)};
+  function tern(){const c=orx();if(isOp('?')){i++;const a=tern();if(!isOp(':'))E("Expected ':' in ?: expression");i++;const b=tern();return{t:'tern',c,a,b,id:++PN_ID,ln}}return c}
+  function orx(){let l=andx();while(isId('or')){i++;l={t:'bin',o:'or',l,r:andx(),ln}}return l}
+  function andx(){let l=cmp();while(isId('and')){i++;l={t:'bin',o:'and',l,r:cmp(),ln}}return l}
+  function cmp(){let l=add();while(tk[i]&&tk[i].k=='op'&&['==','!=','<','>','<=','>='].includes(tk[i].v)){const o=nx().v;l={t:'bin',o,l,r:add(),ln}}return l}
+  function add(){let l=mul();while(tk[i]&&tk[i].k=='op'&&(tk[i].v=='+'||tk[i].v=='-')){const o=nx().v;l={t:'bin',o,l,r:mul(),ln}}return l}
+  function mul(){let l=un();while(tk[i]&&tk[i].k=='op'&&['*','/','%'].includes(tk[i].v)){const o=nx().v;l={t:'bin',o,l,r:un(),ln}}return l}
+  function un(){if(isOp('-')){i++;return{t:'un',o:'-',e:un(),ln}}if(isOp('+')){i++;return un()}if(isId('not')){i++;return{t:'un',o:'not',e:un(),ln}}return post()}
+  function post(){let e=prim();while(isOp('[')){i++;const x=tern();if(!isOp(']'))E("Expected ']'");i++;e={t:'idx',b:e,x,id:++PN_ID,h:[],ln}}return e}
+  function prim(){const x=nx();if(!x)E('Unexpected end of line');
+   if(x.k=='num')return{t:'num',v:x.v};if(x.k=='str')return{t:'str',v:x.v};
+   if(x.k=='op'&&x.v=='('){const e=tern();if(!isOp(')'))E("Expected ')'");i++;return e}
+   if(x.k=='op'&&x.v=='['){const items=[];if(!isOp(']')){for(;;){items.push(tern());if(isOp(',')){i++;continue}break}}if(!isOp(']'))E("Expected ']'");i++;return{t:'arr',items,ln}}
+   if(x.k=='id'){if(x.v=='true')return{t:'bool',v:true};if(x.v=='false')return{t:'bool',v:false};if(x.v=='na'&&!isOp('('))return{t:'na'};
+    if(isOp('(')){i++;const args=[];if(!isOp(')')){for(;;){let nm=null;if(tk[i]&&tk[i].k=='id'&&tk[i+1]&&tk[i+1].k=='op'&&tk[i+1].v=='='){nm=tk[i].v;i+=2}args.push({nm,e:tern()});if(isOp(',')){i++;continue}break}}if(!isOp(')'))E("Expected ')' to close the call to "+x.v);i++;return{t:'call',name:x.v,args,id:++PN_ID,ln}}
+    return{t:'id',v:x.v,ln}}
+   E("Unexpected '"+x.v+"'")}
+  const e=tern();return{e,i}}
+ const exprAll=(tk,ln)=>{const r=expr(tk,ln);if(r.i<tk.length)throw new PineErr("Unexpected '"+tk[r.i].v+"'",ln);return r.e};
+ function block(ind){const out=[];while(p<lines.length&&lines[p].ind>=ind){if(lines[p].ind>ind)throw new PineErr('Unexpected indentation',lines[p].ln);out.push(stmt(ind))}return out}
+ const sub=ind=>(p<lines.length&&lines[p].ind>ind)?block(lines[p].ind):[];
+ function stmt(ind){const L=lines[p++],ln=L.ln,tk=pnTok(L.txt,ln),f=tk[0];
+  if(f.k=='id'&&f.v=='if'){const cond=exprAll(tk.slice(1),ln),body=sub(ind);let els=null;
+   if(p<lines.length&&lines[p].ind==ind&&/^else\b/.test(lines[p].txt)){if(/^else\s+if\b/.test(lines[p].txt)){lines[p].txt=lines[p].txt.replace(/^else\s+/,'');els=[stmt(ind)]}else{p++;els=sub(ind)}}
+   return{t:'if',cond,body,els,ln}}
+  if(f.k=='id'&&f.v=='for'){
+   const v=tk[1];if(!v||v.k!='id'||!tk[2]||tk[2].v!='=')throw new PineErr("Use: for i = start to end",ln);let rest=tk.slice(3),ti=rest.findIndex(x=>x.k=='id'&&x.v=='to');if(ti<0)throw new PineErr("Missing 'to' in for loop",ln);const bi=rest.findIndex(x=>x.k=='id'&&x.v=='by');
+   const from=exprAll(rest.slice(0,ti),ln),to=exprAll(rest.slice(ti+1,bi<0?rest.length:bi),ln),by=bi<0?null:exprAll(rest.slice(bi+1),ln);return{t:'for',v:v.v,from,to,by,body:sub(ind),ln}}
+  if(f.k=='id'&&f.v=='while')return{t:'while',cond:exprAll(tk.slice(1),ln),body:sub(ind),ln};
+  if(f.k=='id'&&(f.v=='break'||f.v=='continue')&&tk.length==1)return{t:f.v,ln};
+  if(f.k=='id'&&f.v=='switch')throw new PineErr("'switch' is not supported yet, use if / else if",ln);
+  if(f.k=='id'&&f.v=='import'||f.k=='id'&&(f.v=='type'||f.v=='method'))throw new PineErr("'"+f.v+"' is not supported yet",ln);
+  /* function definition: name(params) => ... */
+  if(f.k=='id'&&tk[1]&&tk[1].v=='('){let d=0,j=1;for(;j<tk.length;j++){if(tk[j].v=='(')d++;else if(tk[j].v==')'){d--;if(!d)break}}
+   if(tk[j+1]&&tk[j+1].v=='=>'){const params=[];let cur=[];for(let q=2;q<j;q++){if(tk[q].v==','){params.push(cur);cur=[]}else cur.push(tk[q])}if(cur.length)params.push(cur);
+    const ps=params.map(a=>{const ids=a.filter(x=>x.k=='id'&&!TYPES.has(x.v));return ids[0].v});const after=tk.slice(j+2);
+    return{t:'fn',name:f.v,params:ps,body:after.length?[{t:'expr',e:exprAll(after,ln),ln}]:sub(ind),ln}}}
+  /* tuple: [a, b] = expr */
+  if(f.k=='op'&&f.v=='['){let j=1;const names=[];for(;j<tk.length&&tk[j].v!=']';j++)if(tk[j].k=='id')names.push(tk[j].v);if(tk[j+1]&&tk[j+1].v=='=')return{t:'tuple',names,e:exprAll(tk.slice(j+2),ln),ln}}
+  /* declaration / assignment */
+  let q=0,isVar=false;while(tk[q]&&tk[q].k=='id'&&(tk[q].v=='var'||tk[q].v=='varip')){isVar=true;q++}while(tk[q]&&tk[q].k=='id'&&TYPES.has(tk[q].v)&&tk[q+1]&&tk[q+1].k=='id')q++;
+  if(tk[q]&&tk[q].k=='id'&&tk[q+1]&&tk[q+1].k=='op'){const o=tk[q+1].v;
+   if(o=='=')return{t:'decl',name:tk[q].v,isVar,e:exprAll(tk.slice(q+2),ln),ln};
+   if([':=','+=','-=','*=','/=','%='].includes(o))return{t:'asg',name:tk[q].v,o,e:exprAll(tk.slice(q+2),ln),ln}}
+  return{t:'expr',e:exprAll(tk,ln),ln}}
+ const prog=block(lines.length?lines[0].ind:0);if(p<lines.length)throw new PineErr('Unexpected indentation',lines[p].ln);return prog}
+/* ---------- runtime ---------- */
+function pineRun(code,bars,ov,env){ov=ov||{};const R={meta:{title:'Script',overlay:false},inputs:[],plots:[],shapes:[],bg:null,hlines:[],warn:[],err:null,errLn:null};
+ try{const prog=pnParse(code),n=bars.length;if(!n)throw new PineErr('No candles to run on');let I=0,ops=0;const MAX=60e6;
+  const nyOff=env&&env.off?env.off:()=>0,cache={};const nyo=t=>{const h=Math.floor(t/3600);return cache[h]??=nyOff(h*3600*1000)};
+  const SER={open:[],high:[],low:[],close:[],volume:[],hl2:[],hlc3:[],ohlc4:[],hlcc4:[],time:[],bar_index:[],tr:[],dayofweek:[],hour:[],minute:[],month:[],year:[],dayofmonth:[]};
+  bars.forEach((b,k)=>{SER.open.push(b.open);SER.high.push(b.high);SER.low.push(b.low);SER.close.push(b.close);SER.volume.push(b.volume||0);SER.hl2.push((b.high+b.low)/2);SER.hlc3.push((b.high+b.low+b.close)/3);SER.ohlc4.push((b.open+b.high+b.low+b.close)/4);SER.hlcc4.push((b.high+b.low+2*b.close)/4);SER.time.push(b.time*1000);SER.bar_index.push(k);
+   const pc=k?bars[k-1].close:NaN;SER.tr.push(k?Math.max(b.high-b.low,Math.abs(b.high-pc),Math.abs(b.low-pc)):b.high-b.low);
+   const d=new Date((b.time+nyo(b.time))*1000);SER.dayofweek.push(d.getUTCDay()+1);SER.hour.push(d.getUTCHours());SER.minute.push(d.getUTCMinutes());SER.month.push(d.getUTCMonth()+1);SER.year.push(d.getUTCFullYear());SER.dayofmonth.push(d.getUTCDate())});
+  const CONST={'barstate.islast':null,'barstate.isfirst':null,'barstate.isconfirmed':true,'barstate.isnew':true,'barstate.ishistory':true,'barstate.isrealtime':false,'timeframe.period':env&&env.tf||'5','syminfo.ticker':'MNQ','syminfo.tickerid':'CME_MINI:MNQ1!','syminfo.mintick':0.25,'syminfo.pointvalue':2,'math.pi':Math.PI,'math.e':Math.E,'last_bar_index':n-1,
+   'plot.style_line':'line','plot.style_linebr':'linebr','plot.style_histogram':'histogram','plot.style_columns':'columns','plot.style_circles':'circles','plot.style_cross':'cross','plot.style_area':'area','plot.style_areabr':'area','plot.style_stepline':'stepline','hline.style_solid':'solid','hline.style_dashed':'dashed','hline.style_dotted':'dotted',
+   'shape.triangleup':'up','shape.triangledown':'down','shape.arrowup':'up','shape.arrowdown':'down','shape.labelup':'up','shape.labeldown':'down','shape.circle':'circle','shape.square':'square','shape.diamond':'circle','shape.xcross':'circle','shape.cross':'circle','shape.flag':'up',
+   'location.abovebar':'aboveBar','location.belowbar':'belowBar','location.top':'aboveBar','location.bottom':'belowBar','location.absolute':'inBar','size.auto':1,'size.tiny':.7,'size.small':1,'size.normal':1.5,'size.large':2,'size.huge':3,
+   'dayofweek.sunday':1,'dayofweek.monday':2,'dayofweek.tuesday':3,'dayofweek.wednesday':4,'dayofweek.thursday':5,'dayofweek.friday':6,'dayofweek.saturday':7,'extend.none':'none','extend.right':'right','extend.left':'left','extend.both':'both','display.all':1,'display.none':0,'display.pane':1,'display.data_window':0};
+  for(const k in PN_COL)CONST['color.'+k]=PN_COL[k];
+  const G=new Map(),UF=new Map(),STATE=new Map(),stack=[],inV={},plotIx={};let flow=null;
+  const chk=()=>{if(++ops>MAX)throw new PineErr('The script is too slow (too many operations). Reduce loop sizes.')};
+  const num=x=>typeof x=='number'?x:(typeof x=='boolean'?(x?1:0):NaN),tru=x=>x===true||(typeof x=='number'&&x!==0&&!isNaN(x));
+  const hexRgb=c=>{if(typeof c!='string')return null;let m=/^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(c);if(m){const v=parseInt(m[1],16);return[v>>16&255,v>>8&255,v&255,m[2]?parseInt(m[2],16)/255:1]}m=/^#([0-9a-f]{3})$/i.exec(c);if(m){const s=m[1];return[parseInt(s[0]+s[0],16),parseInt(s[1]+s[1],16),parseInt(s[2]+s[2],16),1]}m=/^rgba?\(([^)]+)\)/.exec(c);if(m){const q=m[1].split(',').map(Number);return[q[0],q[1],q[2],q[3]==null?1:q[3]]}return null};
+  const stOf=(nd)=>{const k=stack.join('/')+'#'+nd.id;let o=STATE.get(k);if(!o){o={};STATE.set(k,o)}return o};
+  const ring=(o,v,len)=>{(o.b??=[]).push(v);if(o.b.length>len)o.b.shift();return o.b};
+  const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  const emaStep=(o,v,len,alpha)=>{if(o.v===undefined){const b=ring(o,v,len);if(b.length<len||b.some(isNaN))return NaN;o.v=mean(b);return o.v}if(isNaN(v))return o.v;o.v=alpha*v+(1-alpha)*o.v;return o.v};
+  const hi=(o,v,len)=>Math.max(...ring(o,v,len)),lo=(o,v,len)=>Math.min(...ring(o,v,len));
+  const winFull=(b,len)=>b.length>=len&&!b.some(isNaN);
+  const parseSession=s=>{const m=/^(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(String(s||''));return m?[+m[1]*60+ +m[2],+m[3]*60+ +m[4]]:null};
+  const F={
+   'indicator':{p:['title','shorttitle','overlay'],f:a=>{R.meta.title=String(a[0]||'Script');R.meta.overlay=a[2]===true;return 0}},
+     'strategy':{va:1,f:()=>{throw new PineErr('strategy() scripts are not supported. Use indicator() instead.')}},
+   'alertcondition':{p:[],f:()=>0},'alert':{p:[],f:()=>0},'fill':{p:[],f:()=>{if(!R.warn.includes('fill() is ignored'))R.warn.push('fill() is ignored');return 0}},
+   'plot':{p:['series','title','color','linewidth','style','trackprice','histbase','offset','join','editable','show_last','display'],f:(a,nd)=>{let P=plotIx[nd.id];if(!P){P=plotIx[nd.id]={title:a[1]||'Plot '+(R.plots.length+1),width:a[3]||1,style:a[4]||'line',base:a[6]||0,offset:a[7]||0,color0:a[2]||'#2962FF',v:new Array(n).fill(NaN),c:new Array(n).fill(null)};R.plots.push(P)}P.v[I]=num(a[0]);P.c[I]=typeof a[2]=='string'?a[2]:null;return a[0]}},
+   'plotshape':{p:['series','title','style','location','color','offset','text','textcolor','editable','size','show_last','display'],f:(a)=>{if(tru(a[0]))R.shapes.push({i:I+(a[5]||0),shape:a[2]||'circle',loc:a[3]||'aboveBar',color:a[4]||'#2962FF',text:a[6]||'',tcolor:a[7],size:a[9]||1});return 0}},
+   'plotchar':{p:['series','title','char','location','color','offset','text','textcolor','editable','size','show_last','display'],f:(a)=>{if(tru(a[0]))R.shapes.push({i:I+(a[5]||0),shape:'circle',loc:a[3]||'aboveBar',color:a[4]||'#2962FF',text:a[6]||a[2]||'',size:a[9]||1});return 0}},
+   'plotarrow':{p:['series','title','colorup','colordown','offset','minheight','maxheight','editable','show_last','display'],f:(a)=>{const v=num(a[0]);if(v>0)R.shapes.push({i:I+(a[4]||0),shape:'up',loc:'belowBar',color:a[2]||'#089981',text:'',size:1});else if(v<0)R.shapes.push({i:I+(a[4]||0),shape:'down',loc:'aboveBar',color:a[3]||'#F23645',text:'',size:1});return 0}},
+   'bgcolor':{p:['color','offset','editable','show_last','title','display'],f:(a)=>{R.bg??=new Array(n).fill(null);if(typeof a[0]=='string')R.bg[Math.max(0,Math.min(n-1,I+(a[1]||0)))]=a[0];return 0}},
+   'hline':{p:['price','title','color','linestyle','linewidth','editable','display'],f:(a,nd)=>{if(!plotIx['h'+nd.id]){plotIx['h'+nd.id]=1;R.hlines.push({price:num(a[0]),title:a[1]||'',color:a[2]||'#787B86',style:a[3]||'dashed',width:a[4]||1})}return a[0]}},
+   'color.new':{p:['color','transp'],f:a=>{const c=hexRgb(a[0]);if(!c)return a[0];return`rgba(${c[0]},${c[1]},${c[2]},${(1-(num(a[1])||0)/100).toFixed(3)})`}},
+   'color.rgb':{p:['r','g','b','transp'],f:a=>`rgba(${a[0]},${a[1]},${a[2]},${(1-(num(a[3])||0)/100).toFixed(3)})`},
+   'na':{p:['x'],f:a=>typeof a[0]=='number'?isNaN(a[0]):a[0]==null},'nz':{p:['x','r'],f:a=>(typeof a[0]=='number'&&isNaN(a[0]))?(a[1]===undefined?0:a[1]):a[0]},
+   'fixnan':{p:['x'],f:(a,nd)=>{const o=stOf(nd);if(!isNaN(num(a[0])))o.v=a[0];return o.v===undefined?NaN:o.v}},
+   'int':{p:['x'],f:a=>Math.trunc(num(a[0]))},'float':{p:['x'],f:a=>num(a[0])},'bool':{p:['x'],f:a=>tru(a[0])},
+   'str.tostring':{p:['x','fmt'],f:a=>typeof a[0]=='number'?(isNaN(a[0])?'NaN':String(+a[0].toFixed(4))):String(a[0])},
+   'math.abs':{p:['x'],f:a=>Math.abs(a[0])},'math.sqrt':{p:['x'],f:a=>Math.sqrt(a[0])},'math.log':{p:['x'],f:a=>Math.log(a[0])},'math.log10':{p:['x'],f:a=>Math.log10(a[0])},'math.exp':{p:['x'],f:a=>Math.exp(a[0])},'math.sign':{p:['x'],f:a=>Math.sign(a[0])},
+   'math.floor':{p:['x'],f:a=>Math.floor(a[0])},'math.ceil':{p:['x'],f:a=>Math.ceil(a[0])},'math.round':{p:['x','p'],f:a=>{const k=Math.pow(10,a[1]||0);return Math.round(a[0]*k)/k}},'math.pow':{p:['a','b'],f:a=>Math.pow(a[0],a[1])},
+   'math.sin':{p:['x'],f:a=>Math.sin(a[0])},'math.cos':{p:['x'],f:a=>Math.cos(a[0])},'math.tan':{p:['x'],f:a=>Math.tan(a[0])},'math.atan':{p:['x'],f:a=>Math.atan(a[0])},'math.round_to_mintick':{p:['x'],f:a=>Math.round(a[0]*4)/4},
+   'math.max':{va:1,f:a=>a.some(x=>x!==x)?NaN:Math.max(...a)},'math.min':{va:1,f:a=>a.some(x=>x!==x)?NaN:Math.min(...a)},'math.avg':{va:1,f:a=>mean(a)},
+   'ta.sma':{p:['src','len'],f:(a,nd)=>{const o=stOf(nd),b=ring(o,num(a[0]),a[1]);return winFull(b,a[1])?mean(b):NaN}},
+   'ta.ema':{p:['src','len'],f:(a,nd)=>emaStep(stOf(nd),num(a[0]),a[1],2/(a[1]+1))},
+   'ta.rma':{p:['src','len'],f:(a,nd)=>emaStep(stOf(nd),num(a[0]),a[1],1/a[1])},
+   'ta.wma':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]);if(!winFull(b,a[1]))return NaN;let s=0,w=0;b.forEach((v,k)=>{s+=v*(k+1);w+=k+1});return s/w}},
+   'ta.vwma':{p:['src','len'],f:(a,nd)=>{const o=stOf(nd),b=ring(o,num(a[0])*SER.volume[I],a[1]),c=ring(o.q??={},SER.volume[I],a[1]);if(!winFull(b,a[1]))return NaN;const sv=c.reduce((x,y)=>x+y,0);return sv?b.reduce((x,y)=>x+y,0)/sv:NaN}},
+   'ta.stdev':{p:['src','len','biased'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]);if(!winFull(b,a[1]))return NaN;const m=mean(b),v=b.reduce((s,x)=>s+(x-m)*(x-m),0)/(a[2]===false?a[1]-1:a[1]);return Math.sqrt(v)}},
+   'ta.highest':{p:['src','len'],f:(a,nd)=>{let s=a[0],l=a[1];if(l===undefined){l=a[0];s=SER.high[I]}const b=ring(stOf(nd),num(s),l);return winFull(b,l)?Math.max(...b):NaN}},
+   'ta.lowest':{p:['src','len'],f:(a,nd)=>{let s=a[0],l=a[1];if(l===undefined){l=a[0];s=SER.low[I]}const b=ring(stOf(nd),num(s),l);return winFull(b,l)?Math.min(...b):NaN}},
+   'ta.highestbars':{p:['src','len'],f:(a,nd)=>{let s=a[0],l=a[1];if(l===undefined){l=a[0];s=SER.high[I]}const b=ring(stOf(nd),num(s),l);if(!winFull(b,l))return NaN;return b.lastIndexOf(Math.max(...b))-(b.length-1)}},
+   'ta.lowestbars':{p:['src','len'],f:(a,nd)=>{let s=a[0],l=a[1];if(l===undefined){l=a[0];s=SER.low[I]}const b=ring(stOf(nd),num(s),l);if(!winFull(b,l))return NaN;return b.lastIndexOf(Math.min(...b))-(b.length-1)}},
+   'ta.change':{p:['src','len'],f:(a,nd)=>{const l=a[1]||1,b=ring(stOf(nd),num(a[0]),l+1);return b.length>l?b[l]-b[0]:NaN}},
+   'ta.mom':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]+1);return b.length>a[1]?b[a[1]]-b[0]:NaN}},
+   'ta.roc':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]+1);return b.length>a[1]?100*(b[a[1]]-b[0])/b[0]:NaN}},
+   'ta.sum':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]);return winFull(b,a[1])?b.reduce((x,y)=>x+y,0):NaN}},
+   'math.sum':{p:['src','len'],f:(a,nd)=>F['ta.sum'].f(a,nd)},
+   'ta.cum':{p:['src'],f:(a,nd)=>{const o=stOf(nd);o.s=(o.s||0)+(isNaN(num(a[0]))?0:num(a[0]));return o.s}},
+   'ta.crossover':{p:['a','b'],f:(a,nd)=>{const o=stOf(nd),r=o.pa!==undefined&&num(a[0])>num(a[1])&&o.pa<=o.pb;o.pa=num(a[0]);o.pb=num(a[1]);return r}},
+   'ta.crossunder':{p:['a','b'],f:(a,nd)=>{const o=stOf(nd),r=o.pa!==undefined&&num(a[0])<num(a[1])&&o.pa>=o.pb;o.pa=num(a[0]);o.pb=num(a[1]);return r}},
+   'ta.cross':{p:['a','b'],f:(a,nd)=>{const o=stOf(nd),r=o.pa!==undefined&&((num(a[0])>num(a[1])&&o.pa<=o.pb)||(num(a[0])<num(a[1])&&o.pa>=o.pb));o.pa=num(a[0]);o.pb=num(a[1]);return r}},
+   'ta.barssince':{p:['cond'],f:(a,nd)=>{const o=stOf(nd);if(tru(a[0]))o.c=0;else if(o.c!==undefined)o.c++;return o.c===undefined?NaN:o.c}},
+   'ta.valuewhen':{p:['cond','src','occ'],f:(a,nd)=>{const o=stOf(nd);o.l??=[];if(tru(a[0]))o.l.push(a[1]);const k=o.l.length-1-(a[2]||0);return k>=0?o.l[k]:NaN}},
+   'ta.rising':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]+1);if(b.length<=a[1])return false;for(let k=1;k<b.length;k++)if(!(b[k]>b[k-1]))return false;return true}},
+   'ta.falling':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]+1);if(b.length<=a[1])return false;for(let k=1;k<b.length;k++)if(!(b[k]<b[k-1]))return false;return true}},
+   'ta.tr':{p:['h'],v:1,f:()=>SER.tr[I]},
+   'ta.atr':{p:['len'],f:(a,nd)=>emaStep(stOf(nd),SER.tr[I],a[0],1/a[0])},
+   'ta.rsi':{p:['src','len'],f:(a,nd)=>{const o=stOf(nd),v=num(a[0]);if(o.pv===undefined){o.pv=v;return NaN}const d=v-o.pv;o.pv=v;const up=emaStep(o.u??={},Math.max(d,0),a[1],1/a[1]),dn=emaStep(o.d??={},Math.max(-d,0),a[1],1/a[1]);if(isNaN(up)||isNaN(dn))return NaN;return dn==0?100:up==0?0:100-100/(1+up/dn)}},
+   'ta.macd':{p:['src','fast','slow','sig'],f:(a,nd)=>{const o=stOf(nd),v=num(a[0]),m=emaStep(o.f??={},v,a[1],2/(a[1]+1))-emaStep(o.s??={},v,a[2],2/(a[2]+1)),sg=emaStep(o.g??={},m,a[3],2/(a[3]+1));return[m,sg,m-sg]}},
+   'ta.bb':{p:['src','len','mult'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]);if(!winFull(b,a[1]))return[NaN,NaN,NaN];const m=mean(b),sd=Math.sqrt(b.reduce((s,x)=>s+(x-m)*(x-m),0)/a[1]);return[m,m+a[2]*sd,m-a[2]*sd]}},
+   'ta.stoch':{p:['src','high','low','len'],f:(a,nd)=>{const o=stOf(nd),h=ring(o.h??={},num(a[1]),a[3]),l=ring(o.l??={},num(a[2]),a[3]);if(!winFull(h,a[3])||!winFull(l,a[3]))return NaN;const hh=Math.max(...h),ll=Math.min(...l);return hh==ll?NaN:100*(num(a[0])-ll)/(hh-ll)}},
+   'ta.cci':{p:['src','len'],f:(a,nd)=>{const b=ring(stOf(nd),num(a[0]),a[1]);if(!winFull(b,a[1]))return NaN;const m=mean(b),md=b.reduce((s,x)=>s+Math.abs(x-m),0)/a[1];return md?(num(a[0])-m)/(0.015*md):0}},
+   'ta.pivothigh':{p:['src','left','right'],f:(a,nd)=>{let s=a[0],l=a[1],r=a[2];if(r===undefined){r=a[1];l=a[0];s=SER.high[I]}const b=ring(stOf(nd),num(s),l+r+1);if(b.length<l+r+1)return NaN;const c=b[l];for(let k=0;k<b.length;k++){if(k<l&&!(c>b[k]))return NaN;if(k>l&&!(c>=b[k]))return NaN}return c}},
+   'ta.pivotlow':{p:['src','left','right'],f:(a,nd)=>{let s=a[0],l=a[1],r=a[2];if(r===undefined){r=a[1];l=a[0];s=SER.low[I]}const b=ring(stOf(nd),num(s),l+r+1);if(b.length<l+r+1)return NaN;const c=b[l];for(let k=0;k<b.length;k++){if(k<l&&!(c<b[k]))return NaN;if(k>l&&!(c<=b[k]))return NaN}return c}},
+   'ta.vwap':{p:['src'],v:1,f:(a,nd)=>{const o=stOf(nd),src=a[0]===undefined?SER.hlc3[I]:num(a[0]),t=bars[I].time,sess=Math.floor((t+nyo(t)-64800)/86400);if(o.sess!==sess){o.sess=sess;o.pv=0;o.v=0}const vol=SER.volume[I]||1;o.pv+=src*vol;o.v+=vol;return o.pv/o.v}},
+   'time':{p:['tf','session','tz'],f:(a)=>{const s=parseSession(a[1]);if(!s)return SER.time[I];const m=SER.hour[I]*60+SER.minute[I];const ok=s[0]<=s[1]?(m>=s[0]&&m<s[1]):(m>=s[0]||m<s[1]);return ok?SER.time[I]:NaN}},
+   'input':{p:['defval','title'],inp:1},'input.int':{p:['defval','title','minval','maxval','step','tooltip','inline','group'],inp:'int'},'input.float':{p:['defval','title','minval','maxval','step','tooltip','inline','group'],inp:'float'},'input.bool':{p:['defval','title','tooltip','inline','group'],inp:'bool'},
+   'input.string':{p:['defval','title','options','tooltip','inline','group'],inp:'string'},'input.color':{p:['defval','title','tooltip','inline','group'],inp:'color'},'input.source':{p:['defval','title','tooltip','inline','group'],inp:'source'},'input.timeframe':{p:['defval','title'],inp:'string'},'input.session':{p:['defval','title'],inp:'string'}};
+  CONST['barstate.isfirst']=false;
+  const callFn=(nd,sc)=>{chk();const name=nd.name;
+   if(UF.has(name)){const fn=UF.get(name),sc2={vars:new Map(),parent:null,fn:1};const vals=nd.args.map(x=>ev(x.e,sc));fn.params.forEach((p,k)=>sc2.vars.set(p,vals[k]===undefined?NaN:vals[k]));
+    stack.push(nd.id);let r;try{r=run(fn.body,sc2)}finally{stack.pop()}return r}
+   const sp=F[name];if(!sp){if(/^(label|line|box|table|array|map|matrix|request|strategy|chart|polyline|linefill)\./.test(name))throw new PineErr("'"+name+"' is not supported yet",nd.ln);throw new PineErr("Unknown function '"+name+"'",nd.ln)}
+   if(sp.inp){const a=[];nd.args.forEach((x,k)=>{if(x.nm){const q=sp.p.indexOf(x.nm);if(q>=0)a[q]=ev(x.e,sc)}else a[k]=ev(x.e,sc)});const key=a[1]||('Input '+(R.inputs.length+1));
+    let d=inV[nd.id];if(!d){let kind=sp.inp===1?(typeof a[0]=='boolean'?'bool':typeof a[0]=='number'?'float':typeof a[0]=='string'&&/^#|^rgba?\(/.test(a[0])?'color':'string'):sp.inp,def=a[0],srcName=null;
+     if(kind=='source'){const e0=nd.args.find((x,k)=>!x.nm&&k==0||x.nm=='defval');srcName=e0&&e0.e.t=='id'?e0.e.v:'close';def=srcName}
+     if(kind=='int'&&typeof def=='number')def=Math.trunc(def);const opt=nd.args.find(x=>x.nm=='options'),o={id:nd.id,title:String(key),kind,def,min:a[2],max:a[3],step:a[4],options:kind=='string'&&a[2]&&Array.isArray(a[2])?a[2]:null};if(sp.inp=='string'||sp.inp=='source'){o.min=undefined;o.max=undefined}
+     if(sp.inp=='string'&&opt)o.options=ev(opt.e,sc);let val=ov[o.title]!==undefined?ov[o.title]:def;if(kind=='int'||kind=='float')val=+val;if(kind=='bool')val=val===true||val==='true';d=inV[nd.id]={o,val};R.inputs.push(o)}
+    if(d.o.kind=='source'){const nm=SER[d.val]?d.val:'close';return SER[nm][I]}return d.val}
+   const a=[];if(sp.va){nd.args.forEach(x=>a.push(ev(x.e,sc)))}else{nd.args.forEach((x,k)=>{if(x.nm){const q=sp.p.indexOf(x.nm);if(q<0)throw new PineErr("'"+name+"' has no argument named '"+x.nm+"'",nd.ln);a[q]=ev(x.e,sc)}else{if(k>=sp.p.length)throw new PineErr("Too many arguments for "+name+"()",nd.ln);a[k]=ev(x.e,sc)}})}
+   if(['ta.sma','ta.ema','ta.rma','ta.wma','ta.vwma','ta.stdev','ta.rsi','ta.bb','ta.cci','ta.mom','ta.roc','ta.sum','math.sum'].includes(name)&&(typeof a[1]!='number'||a[1]<1||a[1]!=Math.floor(a[1])))throw new PineErr(name+"() needs a whole-number length of 1 or more",nd.ln);
+   try{return sp.f(a,nd)}catch(e){if(e instanceof PineErr)throw e;throw new PineErr(e.message,nd.ln)}};
+  const getVar=(nd,sc)=>{const name=nd.v;for(let s=sc;s;s=s.parent)if(s.vars&&s.vars.has(name))return s.vars.get(name);
+   const g=G.get(name);if(g){const v=g.s[I];return v===undefined?NaN:v}if(name in SER)return SER[name][I];
+   if(name=='barstate.islast')return I==n-1;if(name=='barstate.isfirst')return I==0;if(name in CONST)return CONST[name];
+   const sp=F[name];if(sp&&sp.v)return sp.f([],{id:'v'+name});throw new PineErr("Undefined variable '"+name+"'",nd.ln)};
+  const ev=(nd,sc)=>{chk();switch(nd.t){
+   case 'num':case 'str':case 'bool':return nd.v;case 'na':return NaN;case 'id':return getVar(nd,sc);
+   case 'arr':return nd.items.map(x=>ev(x,sc));
+   case 'un':{const v=ev(nd.e,sc);return nd.o=='-'?-num(v):!tru(v)}
+   case 'bin':{if(nd.o=='and'){return tru(ev(nd.l,sc))&&tru(ev(nd.r,sc))}if(nd.o=='or'){return tru(ev(nd.l,sc))||tru(ev(nd.r,sc))}
+    const l=ev(nd.l,sc),r=ev(nd.r,sc);switch(nd.o){case '+':return(typeof l=='string'||typeof r=='string')?String(l)+String(r):num(l)+num(r);case '-':return num(l)-num(r);case '*':return num(l)*num(r);case '/':return num(l)/num(r);case '%':return num(l)%num(r);
+     case '==':return l===r||(typeof l=='number'&&typeof r=='number'&&l==r);case '!=':return!(l===r||(typeof l=='number'&&typeof r=='number'&&l==r));case '<':return num(l)<num(r);case '>':return num(l)>num(r);case '<=':return num(l)<=num(r);case '>=':return num(l)>=num(r)}return NaN}
+   case 'tern':return tru(ev(nd.c,sc))?ev(nd.a,sc):ev(nd.b,sc);
+   case 'idx':{const k=num(ev(nd.x,sc));if(isNaN(k)||k<0)return NaN;if(nd.b.t=='id'){const name=nd.b.v;let local=false;for(let s=sc;s;s=s.parent)if(s.vars&&s.vars.has(name))local=true;if(local)throw new PineErr("History [] on local variables is not supported. Declare '"+name+"' at the top level of the script.",nd.ln);
+     const g=G.get(name);if(g){const v=g.s[I-k];return v===undefined?NaN:v}if(name in SER){const v=SER[name][I-k];return v===undefined?NaN:v}}
+    const v=ev(nd.b,sc);nd.h[I]=v;const q=nd.h[I-k];return q===undefined?NaN:q}
+   case 'call':return callFn(nd,sc)}
+   throw new PineErr('Cannot evaluate '+nd.t)};
+  const declare=(nm,val,sc)=>{if(!sc.parent&&!sc.fn&&!sc.vars){let g=G.get(nm);if(!g){g={s:[],var:false};G.set(nm,g)}g.s[I]=val}else sc.vars.set(nm,val)};
+  const assign=(nm,val,sc,ln)=>{for(let s=sc;s;s=s.parent)if(s.vars&&s.vars.has(nm)){s.vars.set(nm,val);return}const g=G.get(nm);if(g){g.s[I]=val;return}throw new PineErr("Cannot assign to '"+nm+"' because it was not declared",ln)};
+  const lastVal=x=>x;
+  function run(stmts,sc){let last=NaN;for(const s of stmts){if(flow)break;chk();switch(s.t){
+    case 'expr':last=ev(s.e,sc);break;
+    case 'decl':{if(s.isVar&&!sc.vars){let g=G.get(s.name);if(!g){g={s:[],var:true};G.set(s.name,g);g.s[I]=ev(s.e,sc)}else g.s[I]=g.s[I-1]!==undefined?g.s[I-1]:g.s[I]}else{const v=ev(s.e,sc);declare(s.name,v,sc);last=v}break}
+    case 'asg':{let v=ev(s.e,sc);if(s.o!=':='){let cur=getVar({v:s.name,ln:s.ln},sc);const o=s.o[0];v=o=='+'?num(cur)+num(v):o=='-'?num(cur)-num(v):o=='*'?num(cur)*num(v):o=='/'?num(cur)/num(v):num(cur)%num(v)}assign(s.name,v,sc,s.ln);last=v;break}
+    case 'tuple':{const v=ev(s.e,sc);if(!Array.isArray(v))throw new PineErr('Expected a function that returns several values',s.ln);s.names.forEach((nm,k)=>{if(nm!='_')declare(nm,v[k],sc)});break}
+    case 'fn':UF.set(s.name,s);break;
+    case 'if':{if(tru(ev(s.cond,sc))){const c2={vars:new Map(),parent:sc};last=run(s.body,c2)}else if(s.els){const c2={vars:new Map(),parent:sc};last=run(s.els,c2)}break}
+    case 'for':{const a=num(ev(s.from,sc)),b=num(ev(s.to,sc)),st=s.by?num(ev(s.by,sc)):(a<=b?1:-1);if(!st)throw new PineErr('for loop step cannot be 0',s.ln);for(let v=a;st>0?v<=b:v>=b;v+=st){const c2={vars:new Map([[s.v,v]]),parent:sc};last=run(s.body,c2);if(flow=='break'){flow=null;break}if(flow=='continue')flow=null;chk()}break}
+    case 'while':{let g=0;while(tru(ev(s.cond,sc))){if(++g>100000)throw new PineErr('while loop ran too long',s.ln);const c2={vars:new Map(),parent:sc};last=run(s.body,c2);if(flow=='break'){flow=null;break}if(flow=='continue')flow=null}break}
+    case 'break':flow='break';break;case 'continue':flow='continue';break}}return last}
+  const root={vars:null,parent:null};
+  for(I=0;I<n;I++){/* carry var variables */for(const g of G.values())if(g.var&&g.s[I]===undefined)g.s[I]=g.s[I-1];stack.length=0;flow=null;run(prog,root)}
+  R.n=n;R.G=G;
+ }catch(e){R.err=e.message;R.errLn=e.ln||null;if(!(e instanceof PineErr))R.err='Internal error: '+e.message}
+ return R}
+
+/* ===== INDICATORS: Pine Script editor, list and chart rendering ===== */
+const PI={list:[],res:{},ser:[],panes:[],mk:[],bg:[],pl:[],loaded:0,edit:null,open:0,cfg:null},
+PI_EX=[
+['EMA cross with arrows',`//@version=5
+indicator("EMA cross", overlay=true)
+fast = input.int(9, "Fast EMA", minval=1)
+slow = input.int(21, "Slow EMA", minval=1)
+f = ta.ema(close, fast)
+s = ta.ema(close, slow)
+plot(f, "Fast", color=color.orange, linewidth=2)
+plot(s, "Slow", color=color.blue, linewidth=2)
+plotshape(ta.crossover(f, s), "Up", shape.triangleup, location.belowbar, color.green, size=size.small)
+plotshape(ta.crossunder(f, s), "Down", shape.triangledown, location.abovebar, color.red, size=size.small)`],
+['Doji / spinning top finder',`//@version=5
+indicator("Doji / spinning top", overlay=true)
+dojiBody = input.float(10, "Doji: body is at most this % of the range", minval=1)
+spinBody = input.float(30, "Spinning top: body is at most this % of the range", minval=1)
+wickMin  = input.float(20, "Spinning top: each wick at least this % of the range", minval=1)
+rng  = high - low
+body = math.abs(close - open)
+upW  = high - math.max(open, close)
+dnW  = math.min(open, close) - low
+isDoji = rng > 0 and body / rng * 100 <= dojiBody
+isSpin = rng > 0 and not isDoji and body / rng * 100 <= spinBody and upW / rng * 100 >= wickMin and dnW / rng * 100 >= wickMin
+plotshape(isDoji, "Doji", shape.diamond, location.abovebar, color.yellow, size=size.tiny)
+plotshape(isSpin, "Spinning top", shape.circle, location.abovebar, color.aqua, size=size.tiny)`],
+['NY session background',`//@version=5
+indicator("NY session", overlay=true)
+sess = input.session("0930-1100", "Session (New York time)")
+inSess = not na(time(timeframe.period, sess))
+bgcolor(inSess ? color.new(color.blue, 88) : na)`],
+['Opening range 9:30-9:45',`//@version=5
+indicator("Opening range", overlay=true)
+inOR = not na(time(timeframe.period, "0930-0945"))
+var float hi = na
+var float lo = na
+if inOR and not inOR[1]
+    hi := high
+    lo := low
+if inOR
+    hi := math.max(hi, high)
+    lo := math.min(lo, low)
+plot(hi, "OR high", color=color.green, style=plot.style_linebr)
+plot(lo, "OR low", color=color.red, style=plot.style_linebr)`],
+['Day high / low (from 18:00 NY)',`//@version=5
+indicator("Day high / low", overlay=true)
+newDay = hour == 18 and hour[1] != 18
+var float dh = na
+var float dl = na
+if newDay
+    dh := high
+    dl := low
+else
+    dh := math.max(dh, high)
+    dl := math.min(dl, low)
+plot(dh, "High", color=color.orange, style=plot.style_linebr)
+plot(dl, "Low", color=color.orange, style=plot.style_linebr)`],
+['VWAP (resets 18:00 NY)',`//@version=5
+indicator("VWAP", overlay=true)
+plot(ta.vwap(hlc3), "VWAP", color=color.purple, linewidth=2)`],
+['Bollinger Bands',`//@version=5
+indicator("Bollinger Bands", overlay=true)
+len = input.int(20, "Length", minval=1)
+mult = input.float(2.0, "Multiplier", minval=0.1, step=0.1)
+[mid, up, dn] = ta.bb(close, len, mult)
+plot(mid, "Basis", color=color.orange)
+plot(up, "Upper", color=color.blue)
+plot(dn, "Lower", color=color.blue)`],
+['RSI (own pane)',`//@version=5
+indicator("RSI", overlay=false)
+len = input.int(14, "Length", minval=1)
+r = ta.rsi(close, len)
+plot(r, "RSI", color=color.purple, linewidth=2)
+hline(70, "Overbought", color.gray, hline.style_dashed)
+hline(30, "Oversold", color.gray, hline.style_dashed)`],
+['MACD (own pane)',`//@version=5
+indicator("MACD", overlay=false)
+[m, s, h] = ta.macd(close, 12, 26, 9)
+plot(h, "Histogram", color=h >= 0 ? color.green : color.red, style=plot.style_columns)
+plot(m, "MACD", color=color.blue)
+plot(s, "Signal", color=color.orange)`]],
+PI_HELP=`<b>What works</b> (Pine Script v5 style): <code>indicator()</code>, <code>input.int / float / bool / string / color / source / session</code>, variables (<code>=</code>, <code>:=</code>, <code>+=</code>, <code>var</code>), history <code>x[1]</code>, <code>if / else if / else</code>, <code>for</code>, <code>while</code>, your own functions (<code>f(x) =&gt;</code>), tuples <code>[a, b] = ...</code>, <code>? :</code>, <code>and / or / not</code>.<br>
+<b>Series:</b> open high low close volume hl2 hlc3 ohlc4 hlcc4 time bar_index tr hour minute dayofweek month year dayofmonth (hour, minute and day are New York time).<br>
+<b>ta.*</b> sma ema rma wma vwma rsi atr tr stdev highest lowest highestbars lowestbars change mom roc sum cum crossover crossunder cross barssince valuewhen rising falling macd bb stoch cci pivothigh pivotlow vwap.<br>
+<b>math.*</b> abs max min avg sum round floor ceil sqrt pow log log10 exp sign sin cos tan atan pi. Also nz, na, fixnan, int, float, str.tostring, <code>time(timeframe.period, "0930-1600")</code> for sessions.<br>
+<b>Output:</b> plot (line, histogram, columns, area, circles, stepline, linebr), plotshape, plotchar, plotarrow, hline, bgcolor, color.new, color.rgb and the named colours.<br>
+<b>Not supported yet:</b> strategy(), label / line / box / table drawing objects, arrays and maps, switch, request.security (other timeframes), fill(), alerts. Scripts run on the chart timeframe you picked.`;
+async function piLoad(){try{const r=await(await fetch('/api/plan_ind_get',{method:'POST',body:'{}'})).json();PI.list=r.list||[]}catch(e){}PI.loaded=1;piList()}
+async function piPersist(){try{await fetch('/api/plan_ind_set',{method:'POST',body:JSON.stringify({list:PI.list.map(x=>({id:x.id,name:x.name,code:x.code,on:x.on,inputs:x.inputs||{}}))})})}catch(e){}}
+const piBars=()=>PM.cur?PM.cur.data.map(x=>({time:x.u,open:x.open,high:x.high,low:x.low,close:x.close,volume:x.v||0})):[],
+ piRun=(code,inp)=>pineRun(code,piBars(),inp||{},{off:ms=>off(PM_NY,ms),tf:String(PM_TF[PM.tf])});
+function piClear(){PI.ser.forEach(s=>{try{s.ch.removeSeries(s.se)}catch(e){}});PI.pl.forEach(s=>{try{s.se.removePriceLine(s.l)}catch(e){}});PI.panes.forEach(p=>{try{p.main.unsubscribeVisibleLogicalRangeChange(p.h1)}catch(e){}try{p.ch.remove()}catch(e){}});const b=$('pm_panes');if(b)b.innerHTML='';PI.ser=[];PI.pl=[];PI.panes=[];PI.mk=[];PI.bg=[]}
+function piSeries(ch,P,data){const col=P.color0,pts=[];let se;const st=P.style;
+ if(st=='histogram'||st=='columns')se=ch.addHistogramSeries({color:col,base:P.base||0,priceLineVisible:false,lastValueVisible:false,title:P.title});
+ else if(st=='area')se=ch.addAreaSeries({lineColor:col,topColor:col+'55',bottomColor:'rgba(0,0,0,0)',lineWidth:P.width,priceLineVisible:false,lastValueVisible:false,title:P.title});
+ else se=ch.addLineSeries({color:col,lineWidth:P.width,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,title:P.title,lineType:st=='stepline'?1:0,lineVisible:!(st=='circles'||st=='cross'),pointMarkersVisible:st=='circles'||st=='cross'});
+ const oo=P.offset||0;for(let i=0;i<data.length;i++){const j=i-oo,v=j>=0&&j<P.v.length?P.v[j]:NaN;if(isNaN(v)||!isFinite(v))pts.push({time:data[i].time});else{const q={time:data[i].time,value:v};if(P.c[j])q.color=P.c[j];pts.push(q)}}se.setData(pts);return se}
+function piPane(ind,W){const box=$('pm_panes'),d=document.createElement('div');d.style.cssText='position:relative;margin-top:2px';d.innerHTML=`<div style="position:absolute;left:8px;top:4px;z-index:3;font-size:12px;color:#cfd3dc;pointer-events:none">${esc(ind.name)}</div><div></div>`;box.appendChild(d);
+ const ch=LightweightCharts.createChart(d.lastChild,{width:W,height:150,layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:12},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:84},timeScale:{visible:false,rightOffset:6}}),main=PM.cur.ch.timeScale(),pts=ch.timeScale();let busy=0;
+ const rg=main.getVisibleLogicalRange();if(rg)pts.setVisibleLogicalRange(rg);const h1=r=>{if(busy||!r)return;busy=1;try{pts.setVisibleLogicalRange(r)}catch(e){}busy=0};main.subscribeVisibleLogicalRangeChange(h1);
+ pts.subscribeVisibleLogicalRangeChange(r=>{if(busy||!r)return;busy=1;try{main.setVisibleLogicalRange(r)}catch(e){}busy=0});const p={ch,main,h1,mk:[]};PI.panes.push(p);return p}
+function piRefresh(){const C=PM.cur;if(!C||!PI.loaded)return;piClear();const data=C.data,W=$('pm_ch').clientWidth;
+ for(const ind of PI.list){if(!ind.on){delete PI.res[ind.id];continue}const r=PI.res[ind.id]=piRun(ind.code,ind.inputs);if(r.err)continue;
+  const over=r.meta.overlay,pane=over?null:piPane(ind,W),host=over?C.ch:pane.ch;let first=null;
+  r.plots.forEach(P=>{const se=piSeries(host,P,data);first=first||se;PI.ser.push({ch:host,se})});
+  r.hlines.forEach(h=>{let tgt=over?C.se:first;if(!tgt){tgt=first=host.addLineSeries({lastValueVisible:false,priceLineVisible:false});PI.ser.push({ch:host,se:tgt})}PI.pl.push({se:tgt,l:tgt.createPriceLine({price:h.price,color:h.color,lineWidth:h.width,lineStyle:h.style=='solid'?0:h.style=='dotted'?1:2,axisLabelVisible:false,title:h.title})})});
+  r.shapes.forEach(s=>{const d=data[s.i];if(!d)return;(over?PI.mk:pane.mk).push({time:d.time,position:s.loc,color:s.color,shape:s.shape=='up'?'arrowUp':s.shape=='down'?'arrowDown':s.shape,text:s.text||'',size:s.size||1})});
+  if(over&&r.bg)PI.bg.push(r.bg);if(pane&&pane.mk.length&&first)first.setMarkers(pane.mk.sort((a,b)=>a.time-b.time))}
+ pmApplyMarkers();piLegend();piList();DR.dirty=1}
+function pmApplyMarkers(){const C=PM.cur;if(!C)return;C.se.setMarkers([...(C.lcm||[]),...PI.mk].sort((a,b)=>a.time-b.time))}
+function piDrawBg(g,PW,PH){if(!PI.bg.length||!PM.cur)return;const ts=PM.cur.ch.timeScale(),r=ts.getVisibleLogicalRange();if(!r)return;const a=Math.max(0,Math.floor(r.from)-1),b=Math.min(PM.cur.data.length-1,Math.ceil(r.to)+1);for(const arr of PI.bg){for(let i=a;i<=b;i++){const c=arr[i];if(!c)continue;const x0=ts.logicalToCoordinate(i-.5),x1=ts.logicalToCoordinate(i+.5);if(x0==null||x1==null)continue;g.fillStyle=c;g.fillRect(x0,0,Math.max(1,x1-x0+.5),PH)}}}
+function piLegend(){const el=$('pm_leg');if(!el)return;el.innerHTML=PI.list.filter(x=>x.on&&PI.res[x.id]&&!PI.res[x.id].err&&PI.res[x.id].meta.overlay).map(x=>{const r=PI.res[x.id],last=r.plots.map(P=>{let v=NaN;for(let i=P.v.length-1;i>=0;i--)if(!isNaN(P.v[i])){v=P.v[i];break}return`<span style="color:${P.color0}">${isNaN(v)?'':pmF(v)}</span>`}).join(' ');return`<div>${esc(x.name)} ${last}</div>`}).join('')}
+function piToggle(){PI.open=!PI.open;$('pi_panel').style.display=PI.open?'block':'none';piList()}
+function piList(){const el=$('pi_panel'),btn=$('pi_btn');if(btn)btn.textContent='Indicators ('+PI.list.filter(x=>x.on).length+')';if(!el||!PI.open)return;
+ el.innerHTML=(PI.list.length?PI.list.map(x=>{const r=PI.res[x.id],err=x.on&&r&&r.err;return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #1c2230"><input type="checkbox" ${x.on?'checked':''} onchange="piOn('${x.id}',this.checked)"><b>${esc(x.name)}</b>${err?`<span class="l" style="font-size:12px">Error: ${esc(r.err)}</span>`:''}<span style="flex:1"></span><button onclick="piCfg('${x.id}')" title="Settings">Settings</button><button onclick="piEdit('${x.id}')" title="Edit the code">Edit code</button><button onclick="piDel('${x.id}')" title="Remove">Remove</button></div>${PI.cfg==x.id?piInputs(x):''}`}).join(''):'<div class="mu" style="padding:6px 0">No indicators yet.</div>')+`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="on" onclick="piEdit(null)">+ New Pine Script</button><select onchange="piAddEx(this.value);this.selectedIndex=0"><option value="">Add an example...</option>${PI_EX.map((e,k)=>`<option value="${k}">${esc(e[0])}</option>`).join('')}</select></div>`}
+function piInputs(x){const r=PI.res[x.id];if(!r||!r.inputs.length)return'<div class="mu" style="padding:6px 0 8px 26px">This script has no settings.</div>';return`<div style="padding:6px 0 10px 26px;display:flex;gap:14px;flex-wrap:wrap">${r.inputs.map(o=>{const v=x.inputs&&x.inputs[o.title]!==undefined?x.inputs[o.title]:o.def,t=esc(o.title),k=esc(JSON.stringify(o.title)).replace(/'/g,'&#39;');let c;
+  if(o.kind=='bool')c=`<input type="checkbox" ${v===true||v==='true'?'checked':''} onchange="piSet('${x.id}',${k},this.checked)">`;
+  else if(o.kind=='color')c=`<input type="color" value="${/^#[0-9a-f]{6}/i.test(v)?String(v).slice(0,7):'#2962ff'}" onchange="piSet('${x.id}',${k},this.value)" style="width:34px;height:26px;padding:0;border:0;background:none">`;
+  else if(o.kind=='source')c=`<select onchange="piSet('${x.id}',${k},this.value)">${['open','high','low','close','hl2','hlc3','ohlc4','hlcc4'].map(s=>`<option ${s==v?'selected':''}>${s}</option>`).join('')}</select>`;
+  else if(o.options&&o.options.length)c=`<select onchange="piSet('${x.id}',${k},this.value)">${o.options.map(s=>`<option ${s==v?'selected':''}>${esc(s)}</option>`).join('')}</select>`;
+  else if(o.kind=='string')c=`<input class="pin" style="width:120px" value="${esc(v)}" onchange="piSet('${x.id}',${k},this.value)">`;
+  else c=`<input class="pin" type="number" style="width:84px" value="${v}" ${o.min!=null?`min="${o.min}"`:''} ${o.max!=null?`max="${o.max}"`:''} step="${o.step||(o.kind=='int'?1:'any')}" onchange="piSet('${x.id}',${k},+this.value)">`;
+  return`<label class="mu" style="flex-direction:row;align-items:center;gap:6px">${t} ${c}</label>`}).join('')}</div>`}
+function piSet(id,k,v){const x=PI.list.find(q=>q.id==id);x.inputs=x.inputs||{};x.inputs[k]=v;piPersist();piRefresh()}
+function piOn(id,on){PI.list.find(x=>x.id==id).on=on;piPersist();piRefresh()}
+function piCfg(id){PI.cfg=PI.cfg==id?null:id;piList()}
+function piDel(id){const x=PI.list.find(q=>q.id==id);if(!confirm('Remove "'+x.name+'" from the chart? Its code will be deleted.'))return;PI.list=PI.list.filter(q=>q.id!=id);piPersist();piRefresh()}
+function piAddEx(k){if(k==='')return;const e=PI_EX[+k],r=piRun(e[1],{});if(r.err){$('pm_s').textContent='That example could not run: '+r.err;return}PI.list.push({id:'i'+Date.now(),name:r.meta.title,code:e[1],on:true,inputs:{}});piPersist();piRefresh()}
+function piEdit(id){PI.edit=id;const x=id?PI.list.find(q=>q.id==id):null;$('pi_code').value=x?x.code:PI_EX[0][1];$('pi_err').textContent='';$('pi_ok').textContent=x?'Save and update':'Add to chart';$('pi_head').textContent=x?'Edit: '+x.name:'New Pine Script indicator';$('pi_modal').style.display='flex';$('pi_code').focus()}
+function piClose(){$('pi_modal').style.display='none'}
+function piSubmit(){const code=$('pi_code').value;if(!PM.cur){$('pi_err').textContent='Wait for the chart to load first.';return}const r=piRun(code,{});
+ if(r.err){$('pi_err').textContent=r.err;if(r.errLn){const L=code.split('\n');let s=0;for(let i=0;i<r.errLn-1;i++)s+=L[i].length+1;const ta=$('pi_code');ta.focus();ta.setSelectionRange(s,s+(L[r.errLn-1]||'').length)}return}
+ if(PI.edit){const x=PI.list.find(q=>q.id==PI.edit);x.code=code;x.name=r.meta.title}else PI.list.push({id:'i'+Date.now(),name:r.meta.title,code,on:true,inputs:{}});
+ piClose();piPersist();piRefresh()}
+function piKey(e){if(e.key=='Tab'){e.preventDefault();const t=e.target,s=t.selectionStart;t.value=t.value.slice(0,s)+'    '+t.value.slice(t.selectionEnd);t.selectionStart=t.selectionEnd=s+4}else if(e.key=='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();piSubmit()}else if(e.key=='Escape')piClose()}
+function piModalHtml(){return`<div id="pi_modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:60;align-items:center;justify-content:center"><div class="cd2" style="width:min(1000px,94vw);max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:10px"><div style="display:flex;align-items:center;gap:10px"><h3 id="pi_head" style="margin:0;font-size:16px;flex:1">Pine Script</h3><select onchange="if(this.value!==''){$('pi_code').value=PI_EX[+this.value][1];$('pi_err').textContent=''}this.selectedIndex=0"><option value="">Start from an example...</option>${PI_EX.map((e,k)=>`<option value="${k}">${esc(e[0])}</option>`).join('')}</select><button onclick="piClose()">Close</button></div>
+ <textarea id="pi_code" spellcheck="false" onkeydown="piKey(event)" style="width:100%;height:380px;box-sizing:border-box;font:13px/1.5 Consolas,Menlo,monospace;background:#0b0e14;color:#dde1ea;border:1px solid #2a3142;border-radius:8px;padding:10px;tab-size:4;white-space:pre"></textarea>
+ <div id="pi_err" class="l" style="min-height:20px;font-size:13px"></div><div style="display:flex;gap:10px;align-items:center"><button class="on" id="pi_ok" onclick="piSubmit()">Add to chart</button><span class="mu" style="font-size:12px">Ctrl+Enter also saves. Tab inserts 4 spaces.</span></div>
+ <details><summary style="cursor:pointer;font-weight:600">What Pine Script features are supported</summary><div class="mu" style="line-height:1.8;margin-top:8px">${PI_HELP}</div></details></div></div>`}
+
 try{if(localStorage.winlen)$('winlen').value=localStorage.winlen}catch(e){}
 loadLogs();setView('dash');renderDash();
 </script></body></html>"""
@@ -1429,7 +1784,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v36 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v38 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
