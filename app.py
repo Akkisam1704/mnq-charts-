@@ -236,6 +236,25 @@ def ai_review(b):
     return {"error": "None of these models were available to your account: " + ", ".join(tried) + ". Add ANTHROPIC_MODEL in Render with a model name from your Anthropic Console."}
 
 
+def plan_api(path, b):
+    pre = "plan:"
+    if path == "/api/plan_list":
+        return {"plans": {k[len(pre):]: v for k, v in kv_items(pre).items() if k.startswith(pre)}}
+    d = clean(b.get("date", ""))
+    if path == "/api/plan_save":
+        p = b.get("plan") or {}
+        for sec in ("pre", "eod"):
+            for k, v in list((p.get(sec) or {}).items()):
+                if isinstance(v, str):
+                    p[sec][k] = v[:20000]
+        kv_set(pre + d, p)
+        return {"ok": True}
+    if path == "/api/plan_del":
+        kv_del(pre + d)
+        return {"ok": True}
+    return {"error": "unknown"}
+
+
 def rev_api(path, b):
     pre = "review:" + clean(b.get("csv", "")) + ":"
     if path == "/api/review_all":
@@ -374,6 +393,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(ts_status(b)).encode(), "application/json")
             if self.path.startswith("/api/review_") or self.path.startswith("/api/ai_"):
                 return self.send(200, json.dumps(rev_api(self.path, b)).encode(), "application/json")
+            if self.path.startswith("/api/plan_"):
+                return self.send(200, json.dumps(plan_api(self.path, b)).encode(), "application/json")
             if self.path.startswith("/api/log_"):
                 return self.send(200, json.dumps(log_api(self.path, b)).encode(), "application/json")
             if self.path == "/api/notes_get":
@@ -407,7 +428,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v31</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v35</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -461,6 +482,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:13px}.tb th{color:#9aa3b8
 #flt{padding:10px;border-bottom:1px solid #232938;display:flex;flex-direction:column;gap:8px}#flt .fg{display:grid;grid-template-columns:1fr 1fr;gap:6px}#flt select,#flt button{font-size:12px;padding:5px}
 .c2{background:#141821;border:1px solid #232938;border-radius:8px;padding:12px 14px}.cg{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}.cg .c2{display:flex;flex-direction:column;gap:4px}
 .sr{display:flex;gap:12px;align-items:center;padding:9px 12px;border-top:1px solid #1c2230;cursor:pointer}
+#pm_tb{display:flex;flex-direction:column;gap:2px;padding:4px;background:#121620;border:1px solid #232938;border-radius:10px;flex:none}#pm_tb button{width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:6px;color:#aab2c5;position:relative}#pm_tb button:hover{background:#1e2536;color:#fff}#pm_tb button.on{background:#2a3350;color:#fff;border-color:#4c8dff}#pm_tb button[data-lv]:after{content:attr(data-lv);position:absolute;bottom:-1px;right:1px;font-size:8px;color:#4c8dff}#pm_tb hr{width:70%;border:0;border-top:1px solid #232938;margin:4px auto}#pm_wrap.tool *{cursor:crosshair !important}#pm_wrap.hit *{cursor:move !important}
 #note{margin-top:12px;padding:12px 14px;background:#121620;border:1px solid #232938;border-radius:8px;display:flex;flex-direction:column;gap:8px}#note textarea{height:70px;resize:vertical}#tg{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 #ver{margin-left:auto;align-self:center;color:#5d667a;font-size:12px}
@@ -469,11 +491,11 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 </style></head><body>
 <header id="top">
 <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#2b2f4a"/><path d="M7 17l4-5 3 3 5-7" fill="none" stroke="#8f86ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>MNQ Journal</b></div>
-<nav id="nav"><button data-v="dash" onclick="showDash()">Dashboard</button><button data-v="daily" onclick="showJournal()">Daily log</button><button data-v="accts" onclick="showAccts()">Accounts</button><button data-v="trades" onclick="showTrades()">Trades &amp; chart</button><button data-v="summary" onclick="showSummary()">Summary</button><button data-v="pat" onclick="showPatterns()">Patterns</button><button data-v="hab" onclick="showHabits()">Habits</button></nav>
+<nav id="nav"><button data-v="dash" onclick="showDash()">Dashboard</button><button data-v="daily" onclick="showJournal()">Daily log</button><button data-v="accts" onclick="showAccts()">Accounts</button><button data-v="trades" onclick="showTrades()">Trades &amp; chart</button><button data-v="summary" onclick="showSummary()">Summary</button><button data-v="pat" onclick="showPatterns()">Patterns</button><button data-v="hab" onclick="showHabits()">Habits</button><button data-v="plan" onclick="showPlan()">Plan</button></nav>
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v31</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v35</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -487,7 +509,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <button type="button" onclick="testTS()">Test TopstepX connection</button><div id="tsres" class="mu" style="line-height:1.5"></div>
 </div>
 <main><div id="left"><div id="flt"></div><div id="list"><div class="it">Enter login, then choose your CSV.</div></div></div>
-<div id="right"><div id="bar"></div><div id="st"></div><div id="dash"></div><div id="chart" style="display:none"></div><div id="det" style="display:none"></div><div id="note" style="display:none"></div><div id="sum" style="display:none"></div><div id="jr" style="display:none"></div><div id="ac" style="display:none"></div><div id="pt" style="display:none"></div><div id="hb" style="display:none"></div></div></main><div id="toast"></div>
+<div id="right"><div id="bar"></div><div id="st"></div><div id="dash"></div><div id="chart" style="display:none"></div><div id="det" style="display:none"></div><div id="note" style="display:none"></div><div id="sum" style="display:none"></div><div id="jr" style="display:none"></div><div id="ac" style="display:none"></div><div id="pt" style="display:none"></div><div id="hb" style="display:none"></div><div id="pm" style="display:none"></div></div></main><div id="toast"></div>
 <script>
 const CLOUD=__CLOUD__;
 const $=id=>document.getElementById(id);
@@ -757,7 +779,7 @@ function renderAccts(){const box=$('ac'),all=acctNames();
  ${tblHtml}`:'<div class="note2">No account is ticked. Click an account name above to show it on the graphs.</div>'}`}
 let dashRange='all',curView='dash',eqD=null;
 function setView(v){curView=v;sumOn=v=='summary';const tr=v=='trades',dp=(id,on,k)=>{$(id).style.display=on?k:'none'};
- dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('pt',v=='pat','block');dp('hb',v=='hab','block');dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
+ dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('pt',v=='pat','block');dp('hb',v=='hab','block');dp('pm',v=='plan','block');dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
  if(typeof document!='undefined'&&document.querySelectorAll)document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('act',b.dataset.v==v))}
 function showDash(){flt.day='all';setView('dash');renderDash();st('')}
 function showTrades(){const v=view();if(!v.length){setView('trades');renderList();st(trades.length?'No trades match the filters.':'Load a trade CSV first.',1);return}show(sel>=0&&v.includes(sel)?sel:v[0])}
@@ -1168,6 +1190,196 @@ function hbRender(){const box=$('hb'),P=HB.P,R=HB.res,nm=cmp.data?acctNames():[]
  hab('4. Do you rush back in after a loss?',v5,`<table class="rt"><tr><th></th><th>Typical wait before next trade</th><th>Back in within 2 minutes</th></tr><tr><td>After a loss</td><td><b>${E.mL.toFixed(1)} min</b></td><td>${pc(E.fL)}</td></tr><tr><td>After a win</td><td><b>${E.mW.toFixed(1)} min</b></td><td>${pc(E.fW)}</td></tr></table><div class="mu" style="margin-top:8px;line-height:1.7">Trades taken within 2 minutes of a loss: <b>${E.F.n}</b>${E.F.n?`, average ${usd(E.F.st.mean)} per contract, net ${usd(E.F.sum)}, against ${E.F.rest.n?usd(E.F.rest.mean):'-'} when you waited longer${E.F.w?` (p = ${pv(E.F.w.p)})`:''}.`:'.'}</div>`)+
  `<details class="cd2"><summary style="cursor:pointer;font-weight:600">How to read this</summary><div class="mu" style="line-height:1.8;margin-top:8px">A "trade" here is one row of your export. If you add to a position in pieces, those rows can look like sizing up, so check the examples before drawing conclusions. Only trades on the same trading day are compared, and the "trade before" is the last one that had already closed. <b>p</b> is the chance of seeing a gap this big by luck alone; four habits are tested, so only trust p under 0.01 as clear, and 0.01 to 0.05 as a lead. <b>Money effect of the extra contracts</b> = for each trade where you sized up, its result per contract times the extra contracts you took. It is an estimate of what the larger size added or cost, not a promise about the future. Small samples (under about 20 trades or days) can show a habit by chance or hide a real one.</div></details>`}
 async function showHabits(){setView('hab');if(cmp.data)hbRun();else hbRender();st('');await loadAccts();hbRun()}
+/* ===== PLAN: pre-market analysis before the NY open, and day-end review ===== */
+const PM={tf:'15m',date:'',asof:'latest',B:null,end:0,lv:null,plan:null,all:{},built:0,busy:0,ch:null,tm:null,sv:null,sum:null},PM_TF={'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},PM_N={'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},PM_NY='America/New_York',PM_BIAS=['Bullish','Bearish','Neutral','No view'],PM_FOL=['Yes','Partly','No'];
+const pmNyAt=(D,h,m)=>{const L=Date.parse(D+'T00:00:00Z')/1000+h*3600+m*60;let u=L-off(PM_NY,L*1000);u=L-off(PM_NY,u*1000);return u},pmDow=D=>new Date(D+'T12:00:00Z').getUTCDay(),pmAdd=(D,k)=>new Date(Date.parse(D+'T12:00:00Z')+k*86400000).toISOString().slice(0,10),pmWk=D=>[0,6].includes(pmDow(D)),
+ pmToday=()=>{let D=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date());while(pmWk(D))D=pmAdd(D,1);return D},
+ pmEnd=()=>Math.min(Math.floor(Date.now()/1000),PM.asof=='open'?pmNyAt(PM.date,9,30):pmNyAt(PM.date,17,0)),
+ pmTm=(s,tz)=>new Intl.DateTimeFormat('en-GB',{timeZone:tz,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(s*1000)),
+ pmF=v=>v==null?'-':(+v).toFixed(2);
+function pmAgg(b,m){const s=m*60,o=[],nc={};for(const x of b){const h=Math.floor(x.time/3600);nc[h]??=off(PM_NY,h*3600000);const u=Math.floor((x.time+nc[h]-64800)/s)*s+64800-nc[h],L=o[o.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close}else o.push({u,open:x.open,high:x.high,low:x.low,close:x.close})}return o}
+function pmLevels(B,D,end){const open=pmNyAt(D,9,30),hl=(a,b)=>{const q=B.filter(x=>x.time>=a&&x.time<b);return q.length?{hi:Math.max(...q.map(x=>x.high)),lo:Math.min(...q.map(x=>x.low)),close:q[q.length-1].close,n:q.length}:null};
+ let pd=null,pdD='';for(let k=1;k<=6&&!pd;k++){const d=pmAdd(D,-k);if(pmWk(d))continue;const r=hl(pmNyAt(d,9,30),pmNyAt(d,16,0));if(r&&r.n>=120){pd=r;pdD=d}}
+ return{on:hl(pmNyAt(pmAdd(D,-1),18,0),Math.min(end,open)),pd,pdD}}
+function pmSummary(B,end){const E=B[B.length-1].time+60,live=end-E<300,out={};for(const k in PM_TF){const c=pmAgg(B,PM_TF[k]),L=c[c.length-1],done=L.u+PM_TF[k]*60<=E||!live,lc=done?L:c[c.length-2],fm=done?null:L;out[k]={c,lc,fm}}return{out,price:B[B.length-1].close,E,live}}
+async function pmBars(){if(PM.busy)return;if(needLogin()){needKey();return}const say=m=>{const e=$('pm_s');if(e){e.textContent=m;e.className='mu'}};PM.busy=1;say('Loading candles from TopstepX...');
+ try{const end=pmEnd(),r=await fetch('/api/bars',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),symbol:'',start:Math.floor(end/86400)*86400-10*86400,end:end+60})}),d=await r.json();if(d.error)throw new Error(d.error);const B=d.bars.filter(x=>x.time<end);if(B.length<60)throw new Error('Not enough candles came back (market closed, or too early for this date).');
+  PM.B=B;PM.end=end;PM.lv=pmLevels(B,PM.date,end);PM.sum=pmSummary(B,end);PM.sum.contract=d.contract;say('Candles up to '+pmTm(PM.sum.E,'Asia/Kolkata')+' IST / '+pmTm(PM.sum.E,PM_NY)+' New York. Refreshes by itself every minute while this tab is open.');pmShow()}
+ catch(e){say(e.message);$('pm_s').className='err'}PM.busy=0}
+function pmShow(){if(!PM.sum)return;const S=PM.sum,tz=$('disptz').value;
+ $('pm_strip').innerHTML=`<div class="cd2" style="padding:10px 14px"><div class="mu">Current price</div><div style="font-size:22px;font-weight:700">${pmF(S.price)}</div><div class="mu" style="font-size:11px">${esc(S.contract||'MNQ')}</div></div>`+Object.keys(PM_TF).map(k=>{const o=S.out[k],c=o.lc;if(!c)return '';const up=c.close>=c.open,cl=up?'w':'l',t=c.u+PM_TF[k]*60;return `<div class="cd2 cl" onclick="pmTf('${k}')" style="padding:10px 14px;cursor:pointer;${k==PM.tf?'border-color:#4c8dff;background:#1a2030':''}"><div class="mu">${k} last close</div><div style="font-size:22px;font-weight:700" class="${cl}">${pmF(c.close)}</div><div class="mu" style="font-size:11px">${up?'up':'down'} ${pmF(Math.abs(c.close-c.open))} | closed ${pmTm(t,'Asia/Kolkata').slice(7)} IST / ${pmTm(t,PM_NY).slice(7)} NY${o.fm?` | forming: ${pmF(o.fm.close)}`:''}</div></div>`}).join('');
+ const lv=PM.lv,ch=(l,v)=>v?`<span class="chip2"><span class="mu">${l}</span> <b>${pmF(v.hi)}</b> / <b>${pmF(v.lo)}</b></span>`:'';
+ $('pm_lv').innerHTML=ch('Overnight high / low (from 18:00 NY)',lv.on)+(lv.pd?ch('Previous day '+dlab(lv.pdD)+', 9:30-16:00 NY, high / low',lv.pd)+`<span class="chip2"><span class="mu">Previous day close</span> <b>${pmF(lv.pd.close)}</b></span>`:'');
+ document.querySelectorAll('#pm_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==PM.tf));pmDraw()}
+function pmTf(k){PM.tf=k;try{localStorage.pmTf=k}catch(e){}pmShow()}
+function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('disptz').value,oc={},up=$('cup').value,dn=$('cdn').value,lc=S.out[k].lc,el=$('pm_ch'),lv=PM.lv;
+ const data=c.map(x=>{const h=Math.floor(x.u/3600);oc[h]??=off(dz,h*3600000);return{time:x.u+oc[h],open:x.open,high:x.high,low:x.low,close:x.close,u:x.u}});
+ let C=PM.cur;const fresh=!C||C.tf!=k||!PM.ch;
+ if(fresh){if(PM.ch){try{PM.ch.remove()}catch(e){}}const W=Math.max(500,el.clientWidth||700),ch=PM.ch=LightweightCharts.createChart(el,{width:W,height:520,layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:13},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:6}}),
+  se=ch.addCandlestickSeries({upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderUpColor:up,borderDownColor:dn,borderVisible:false});C=PM.cur={tf:k,ch,se,lines:[]}}
+ C.data=data;C.us=data.map(x=>x.u);C.s=PM_TF[k]*60;C.se.setData(data);C.lines.forEach(l=>{try{C.se.removePriceLine(l)}catch(e){}});C.lines=[];
+ const pl=(p,col,t,ls)=>{if(p!=null)C.lines.push(C.se.createPriceLine({price:p,color:col,lineStyle:ls??2,lineWidth:1,title:t}))};
+ if(lc){pl(lc.close,'#4c8dff','Last '+k+' close',0);const d=data.find(x=>x.u==lc.u);C.se.setMarkers(d?[{time:d.time,position:'aboveBar',color:'#4c8dff',shape:'arrowDown',text:'Last close '+pmF(lc.close)}]:[])}else C.se.setMarkers([]);
+ if(lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
+ if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}DR.dirty=1}
+function pmFill(){const p=PM.plan||{pre:{},eod:{}},pr=p.pre||{},ed=p.eod||{};PM.dr=JSON.parse(JSON.stringify(p.draw||[]));DR.sel=null;DR.undo=[];DR.redo=[];DR.draft=null;DR.meas=null;DR.dirty=1;const v=(i,x)=>{if($(i))$(i).value=x||''};v('pm_lvl',pr.levels);v('pm_plan',pr.plan);v('pm_obs',pr.obs);v('pm_what',ed.what);v('pm_concl',ed.concl);v('pm_next',ed.next);
+ document.querySelectorAll('#pm_bias button').forEach(b=>b.classList.toggle('on',b.dataset.k==pr.bias));document.querySelectorAll('#pm_fol button').forEach(b=>b.classList.toggle('on',b.dataset.k==ed.followed));
+ $('pm_snap').innerHTML=pr.snap?`<div class="mu" style="font-size:12px;margin-top:4px">What you saw when you last saved this (${pmTm(pr.snap.ts,'Asia/Kolkata')} IST): price <b>${pmF(pr.snap.price)}</b> | ${Object.keys(pr.snap.closes).map(k=>k+' <b>'+pmF(pr.snap.closes[k])+'</b>').join(' | ')}</div>`:'';
+ const prev=Object.keys(PM.all).filter(d=>d<PM.date&&PM.all[d].eod&&PM.all[d].eod.next).sort().pop();$('pm_rem').innerHTML=prev?`<div class="cd2" style="border-color:#ffb74d;margin-bottom:10px;padding:10px 14px"><div class="mu">Note to yourself from ${dlab(prev)}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(PM.all[prev].eod.next)}</div></div>`:'';$('pm_sv').textContent=p.upd?'Saved '+pmTm(p.upd,'Asia/Kolkata')+' IST':'Not saved yet'}
+function pmPickB(k){const b=document.querySelector('#pm_bias button.on');const same=b&&b.dataset.k==k;document.querySelectorAll('#pm_bias button').forEach(x=>x.classList.toggle('on',!same&&x.dataset.k==k));pmDirty()}
+function pmPickF(k){const b=document.querySelector('#pm_fol button.on');const same=b&&b.dataset.k==k;document.querySelectorAll('#pm_fol button').forEach(x=>x.classList.toggle('on',!same&&x.dataset.k==k));pmDirty()}
+function pmDirty(){PM.dirty=1;$('pm_sv').textContent='Typing...';clearTimeout(PM.tm);PM.tm=setTimeout(pmSave,900)}
+async function pmFlush(){if(PM.dirty){clearTimeout(PM.tm);await pmSave()}}
+async function pmSave(){if(!PM.dirty)return;PM.dirty=0;const g=i=>$(i).value.trim(),sel=id=>{const b=document.querySelector(id+' button.on');return b?b.dataset.k:''},old=PM.plan||{},D=PM.date,
+  pre={bias:sel('#pm_bias'),levels:g('pm_lvl'),plan:g('pm_plan'),obs:g('pm_obs'),snap:old.pre&&old.pre.snap};
+ if(PM.sum&&D==pmToday()&&Math.floor(Date.now()/1000)<pmNyAt(D,9,30)){pre.snap={ts:Math.floor(Date.now()/1000),price:PM.sum.price,closes:Object.fromEntries(Object.keys(PM_TF).filter(k=>PM.sum.out[k].lc).map(k=>[k,PM.sum.out[k].lc.close]))}}
+ const p={pre,eod:{followed:sel('#pm_fol'),what:g('pm_what'),concl:g('pm_concl'),next:g('pm_next')},upd:Math.floor(Date.now()/1000),draw:PM.dr},empty=!PM.dr.length&&!pre.bias&&!pre.levels&&!pre.plan&&!pre.obs&&!p.eod.followed&&!p.eod.what&&!p.eod.concl&&!p.eod.next;
+ try{if(empty){await fetch('/api/plan_del',{method:'POST',body:JSON.stringify({date:D})});delete PM.all[D];PM.plan=null;$('pm_sv').textContent='Empty, nothing saved'}
+  else{const r=await(await fetch('/api/plan_save',{method:'POST',body:JSON.stringify({date:D,plan:p})})).json();if(r.error)throw new Error(r.error);PM.all[D]=p;PM.plan=p;$('pm_sv').textContent='Saved '+pmTm(p.upd,'Asia/Kolkata')+' IST'}
+  pmHist()}catch(e){PM.dirty=1;$('pm_sv').textContent='Could not save: '+e.message}}
+async function pmLoadPlan(){try{const r=await(await fetch('/api/plan_list',{method:'POST',body:'{}'})).json();PM.all=r.plans||{}}catch(e){}PM.plan=PM.all[PM.date]||null;pmFill();pmHist()}
+function pmHist(){const ks=Object.keys(PM.all).sort().reverse().slice(0,40),c=x=>x=='Yes'?'w':x=='No'?'l':'mu';$('pm_h').innerHTML=ks.length?`<table class="rt"><tr><th>Day</th><th>Bias</th><th>Followed plan?</th><th>Plan</th><th>Conclusion</th></tr>${ks.map(d=>{const p=PM.all[d],a=p.pre||{},e=p.eod||{};return `<tr class="cl" onclick="pmGo('${d}')" ${d==PM.date?'style="background:#1a2030"':''}><td>${dlab(d)}</td><td>${esc(a.bias||'-')}</td><td class="${c(e.followed)}">${esc(e.followed||'-')}</td><td style="white-space:normal;max-width:340px">${esc((a.plan||'').slice(0,110))}</td><td style="white-space:normal;max-width:340px">${esc((e.concl||'').slice(0,110))}</td></tr>`}).join('')}</table>`:'<div class="mu">Nothing saved yet. Your plans and reviews will be listed here.</div>'}
+async function pmGo(D){await pmFlush();PM.date=D;$('pm_d').value=D;$('pm_dl').textContent=dlab(D);PM.sum=null;PM.plan=PM.all[D]||null;pmFill();pmHist();pmBars()}
+function pmStep(k){let D=pmAdd(PM.date,k);while(pmWk(D))D=pmAdd(D,k);pmGo(D)}
+function pmBuild(){PM.date=pmToday();try{PM.tf=localStorage.pmTf||PM.tf}catch(e){}const ta=(i,l,h,ph)=>`<div class="mu" style="margin:10px 0 4px">${l}</div><textarea id="${i}" oninput="pmDirty()" placeholder="${ph||''}" style="width:100%;height:${h}px;box-sizing:border-box;resize:vertical"></textarea>`;
+ $('pm').innerHTML=`<div class="dh2"><div><h2 style="margin:0">Plan: before the NY open, and after the close</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">The latest closed candle on each timeframe, straight from TopstepX. Write your plan and observations before 9:30 New York, then your conclusions at the end of the day. Everything saves by itself.</div></div></div>
+ <div class="cd2" style="margin-bottom:14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center"><button onclick="pmStep(-1)">&larr; Previous day</button><b id="pm_dl" style="min-width:150px;text-align:center">${dlab(PM.date)}</b><input type="date" id="pm_d" class="pin" value="${PM.date}" style="width:140px" onchange="pmGo(this.value)"><button onclick="pmStep(1)">Next day &rarr;</button>
+ <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Candles up to <select id="pm_a" onchange="PM.asof=this.value;pmBars()"><option value="latest">The latest (now)</option><option value="open">NY open, 9:30</option></select></label><button onclick="pmBars()">Refresh</button><span id="pm_s" class="mu"></span></div>
+ <div id="pm_strip" class="strip" style="margin-top:0"></div><div id="pm_lv" class="strip" style="margin-top:0"></div>
+ <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div id="pm_tf" style="display:flex;gap:6px;margin-bottom:8px">${Object.keys(PM_TF).map(k=>`<button data-k="${k}" onclick="pmTf('${k}')">${k}</button>`).join('')}<span class="mu" style="align-self:center;margin-left:8px">Blue line = last closed candle. Purple = overnight high/low. Orange = previous day high/low.</span></div>
+ <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px" class="mu">Drawing colour <input type="color" id="dr_c" value="#4c8dff" onchange="drStyle()" style="width:34px;height:26px;padding:0;border:0;background:none"> <select id="dr_w" onchange="drStyle()"><option value="1">Thin</option><option value="2" selected>Normal</option><option value="3">Thick</option><option value="4">Extra thick</option></select> <select id="dr_l" onchange="drStyle()"><option value="0">Solid</option><option value="1">Dashed</option></select> <button onclick="drCopyPrev()">Copy drawings from my last saved day</button><span>Drawings save with each day's plan. Pick a tool on the left, or press Alt+T for a trend line, Alt+H horizontal line.</span></div><div style="display:flex;gap:8px;align-items:flex-start">${drToolbar()}<div id="pm_wrap" style="position:relative;flex:1;min-width:0"><div id="pm_ch" style="width:100%;height:520px"></div><canvas id="pm_cv" style="position:absolute;left:0;top:0;pointer-events:none;z-index:5"></canvas></div></div></div>
+ <div class="cd2" style="flex:0 1 460px;min-width:320px"><div id="pm_rem"></div><h3 style="font-size:15px;margin:0">Before the NY open</h3><div class="mu" style="margin:8px 0 4px">My bias</div><div id="pm_bias" style="display:flex;gap:6px;flex-wrap:wrap">${PM_BIAS.map(k=>`<button data-k="${k}" onclick="pmPickB('${k}')">${k}</button>`).join('')}</div>${ta('pm_lvl','Key levels I am watching',64,'Support, resistance, where I expect reactions')}${ta('pm_plan','My plan: what I will trade, and what I will NOT trade',110,'If price does X at level Y, I will... I will not trade if...')}${ta('pm_obs','What I observe (structure, overnight, news)',110,'')}<div id="pm_snap"></div>
+ <h3 style="font-size:15px;margin:22px 0 0;border-top:1px solid #232938;padding-top:14px">End of the day</h3><div class="mu" style="margin:8px 0 4px">Did I follow my plan?</div><div id="pm_fol" style="display:flex;gap:6px">${PM_FOL.map(k=>`<button data-k="${k}" onclick="pmPickF('${k}')">${k}</button>`).join('')}</div>${ta('pm_what','What happened (observations)',110,'')}${ta('pm_concl','Conclusions: what I did right, what I would change',110,'')}${ta('pm_next','Note to myself for the next session (shown at the top of tomorrow\'s plan)',64,'')}<div id="pm_sv" class="mu" style="margin-top:10px"></div></div></div>
+ <div class="cd2" style="margin-top:14px;overflow-x:auto"><h3>Past plans and reviews <span class="mu">(click a day to open it)</span></h3><div id="pm_h"></div></div>`;
+ PM.built=1;PM.dr=[];drInit();setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden)pmBars()},60000)}
+async function showPlan(){setView('plan');if(!PM.built)pmBuild();st('');await pmLoadPlan();if(!PM.sum)pmBars();else pmShow()}
+new ResizeObserver(()=>{if(curView=='plan'&&PM.ch&&$('pm_ch').clientWidth>300){PM.ch.resize($('pm_ch').clientWidth,520,true);DR.dirty=1}}).observe($('right'));
+/* ===== DRAWING TOOLS on the Plan chart (TradingView style) ===== */
+const DR={tool:'cursor',draft:null,sel:null,mag:0,hide:0,lock:0,keep:0,col:'#4c8dff',w:2,ls:0,undo:[],redo:[],drag:null,sig:'',meas:null,dirty:1,pw:0,th:0};
+const DR_N={trend:2,ray:2,ext:2,hline:1,hray:1,vline:1,rect:2,chan:3,fib:2,long:2,short:2,measure:2,text:1,arrow:2,brush:0},DR_FIB=[0,.236,.382,.5,.618,.786,1];
+const drIc=p=>`<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`,
+ DR_T=[['cursor','Cursor: select, move and edit drawings (Esc)','<path d="M5 3l10 6.5-4.3 1.2L9 15z" fill="currentColor"/>'],
+ ['trend','Trend line (Alt+T)','<path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.8" fill="currentColor"/><circle cx="16" cy="4" r="1.8" fill="currentColor"/>'],
+ ['ray','Ray: line that continues to the right','<path d="M4 15L18 5"/><circle cx="4" cy="15" r="1.8" fill="currentColor"/>'],
+ ['ext','Extended line: continues both ways','<path d="M2 17L18 3"/><circle cx="7" cy="12.5" r="1.8" fill="currentColor"/><circle cx="13" cy="7.5" r="1.8" fill="currentColor"/>'],
+ ['hline','Horizontal line (Alt+H)','<path d="M2 10h16"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/>'],
+ ['hray','Horizontal ray','<circle cx="4" cy="10" r="1.8" fill="currentColor"/><path d="M6 10h12"/>'],
+ ['vline','Vertical line (Alt+V)','<path d="M10 2v16"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/>'],
+ ['rect','Rectangle (Alt+R)','<rect x="3.5" y="5.5" width="13" height="9" rx="1"/>'],
+ ['chan','Parallel channel: click 3 points','<path d="M3 13L13 4M7 17L17 8"/>'],
+ ['fib','Fib retracement (Alt+F)','<path d="M3 4h14M3 8h14M3 12h14M3 16h14" stroke-width="1.1"/><path d="M5 16L15 4" stroke-dasharray="2 2"/>'],
+ ['long','Long position: click entry, then stop. Target is set at 2R, drag it to change','<rect x="3" y="3" width="14" height="7" fill="currentColor" opacity=".35"/><rect x="3" y="3" width="14" height="14"/><path d="M3 10h14"/>'],
+ ['short','Short position: click entry, then stop. Target is set at 2R, drag it to change','<rect x="3" y="10" width="14" height="7" fill="currentColor" opacity=".35"/><rect x="3" y="3" width="14" height="14"/><path d="M3 10h14"/>'],
+ ['measure','Measure: points, % , candles and time between two spots','<path d="M3 15L15 3l2 2L5 17z"/><path d="M7 11l1.5 1.5M10 8l1.5 1.5"/>'],
+ ['arrow','Arrow','<path d="M4 16L16 4M9 4h7v7"/>'],
+ ['brush','Brush: freehand','<path d="M3 15c2-5 4-5 5-2s3 2 4-2 3-7 5-6"/>'],
+ ['text','Text note (double-click a note to edit it)','<path d="M5 5h10M10 5v11"/>']],
+ DR_S=[['mag','Magnet: snaps to the open, high, low or close of the nearest candle. Click: off, weak, strong','<path d="M5 3v7a5 5 0 0010 0V3h-3v7a2 2 0 01-4 0V3zM5 6h3M12 6h3"/>'],
+ ['keep','Stay in drawing mode after each drawing','<circle cx="10" cy="10" r="6"/><path d="M10 7v6M7 10h6"/>'],
+ ['lock','Lock all drawings so they cannot be moved by accident','<rect x="5" y="9" width="10" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/>'],
+ ['hide','Hide or show all drawings','<path d="M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z"/><circle cx="10" cy="10" r="2.3"/>'],
+ ['undo','Undo (Ctrl+Z)','<path d="M4 8h8a4 4 0 010 8H8M4 8l3-3M4 8l3 3"/>'],
+ ['redo','Redo (Ctrl+Y)','<path d="M16 8H8a4 4 0 000 8h4M16 8l-3-3M16 8l-3 3"/>'],
+ ['del','Delete the selected drawing (Delete key)','<path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/>'],
+ ['clear','Remove ALL drawings of this day','<path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11M8 9l4 5M12 9l-4 5"/>'],
+ ['reset','Reset the chart view','<path d="M4 10a6 6 0 111.8 4.3M4 5v5h5"/>']];
+const drHex=(c,a)=>{const n=parseInt(c.slice(1),16);return`rgba(${n>>16&255},${n>>8&255},${n&255},${a})`};
+function drToolbar(){return `<div id="pm_tb">${DR_T.map(t=>`<button data-t="${t[0]}" title="${t[1]}" onclick="drTool('${t[0]}')">${drIc(t[2])}</button>`).join('')}<hr>${DR_S.map(t=>`<button data-s="${t[0]}" title="${t[1]}" onclick="drAct('${t[0]}')">${drIc(t[2])}</button>`).join('')}</div>`}
+function drUI(){document.querySelectorAll('#pm_tb [data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t==DR.tool));const on={mag:DR.mag>0,keep:DR.keep,lock:DR.lock,hide:DR.hide};document.querySelectorAll('#pm_tb [data-s]').forEach(b=>{b.classList.toggle('on',!!on[b.dataset.s]);if(b.dataset.s=='mag')b.dataset.lv=DR.mag==2?'strong':DR.mag==1?'weak':''});
+ const w=$('pm_wrap');if(w)w.classList.toggle('tool',DR.tool!='cursor');DR.dirty=1}
+function drTool(t){DR.draft=null;DR.meas=null;DR.tool=t;if(t!='cursor')DR.sel=null;drUI()}
+function drPush(){DR.undo.push(JSON.stringify(PM.dr));if(DR.undo.length>60)DR.undo.shift();DR.redo=[]}
+function drAct(a){if(a=='mag')DR.mag=(DR.mag+1)%3;else if(a=='keep')DR.keep=!DR.keep;else if(a=='lock')DR.lock=!DR.lock;else if(a=='hide')DR.hide=!DR.hide;
+ else if(a=='undo'&&DR.undo.length){DR.redo.push(JSON.stringify(PM.dr));PM.dr=JSON.parse(DR.undo.pop());DR.sel=null;pmDirty()}
+ else if(a=='redo'&&DR.redo.length){DR.undo.push(JSON.stringify(PM.dr));PM.dr=JSON.parse(DR.redo.pop());DR.sel=null;pmDirty()}
+ else if(a=='del'&&DR.sel!=null){drPush();PM.dr=PM.dr.filter(s=>s.id!=DR.sel);DR.sel=null;pmDirty()}
+ else if(a=='clear'&&PM.dr.length&&confirm('Remove all '+PM.dr.length+' drawings from this day?')){drPush();PM.dr=[];DR.sel=null;pmDirty()}
+ else if(a=='reset'&&PM.cur){const n=Math.min(PM_N[PM.tf],PM.cur.data.length);PM.cur.ch.timeScale().setVisibleLogicalRange({from:PM.cur.data.length-n,to:PM.cur.data.length+5});PM.cur.se.priceScale().applyOptions({autoScale:true})}
+ drUI()}
+function drCopyPrev(){const ks=Object.keys(PM.all).filter(d=>d<PM.date&&(PM.all[d].draw||[]).length).sort(),d=ks.pop();if(!d){$('pm_s').textContent='No earlier day has saved drawings.';return}drPush();(PM.all[d].draw||[]).forEach(s=>PM.dr.push({...JSON.parse(JSON.stringify(s)),id:Date.now()+Math.random()}));pmDirty();DR.dirty=1;$('pm_s').textContent='Copied '+PM.all[d].draw.length+' drawings from '+dlab(d)+'.'}
+function drStyle(){const c=$('dr_c').value,w=+$('dr_w').value,l=+$('dr_l').value;DR.col=c;DR.w=w;DR.ls=l;const s=PM.dr.find(x=>x.id==DR.sel);if(s&&!DR.lock){drPush();s.c=c;s.w=w;s.ls=l;pmDirty()}DR.dirty=1}
+/* time and price <-> pixels */
+const drL2T=l=>{const c=PM.cur,u=c.us,n=u.length;if(l<=0)return u[0]+l*c.s;if(l>=n-1)return u[n-1]+(l-(n-1))*c.s;const i=Math.floor(l);return u[i]+(l-i)*(u[i+1]-u[i])};
+function drT2L(t){const c=PM.cur,u=c.us,n=u.length;if(t<=u[0])return(t-u[0])/c.s;if(t>=u[n-1])return n-1+(t-u[n-1])/c.s;let a=0,b=n-1;while(b-a>1){const m=(a+b)>>1;if(u[m]<=t)a=m;else b=m}return a+(t-u[a])/(u[b]-u[a])}
+const drX=t=>PM.cur.ch.timeScale().logicalToCoordinate(drT2L(t)),drY=p=>PM.cur.se.priceToCoordinate(p),drPx=q=>({x:drX(q[0]),y:drY(q[1])});
+function drPt(x,y,snap){const c=PM.cur,l=c.ch.timeScale().coordinateToLogical(x);let t=drL2T(l),p=c.se.coordinateToPrice(y);
+ if(snap&&DR.mag&&c.data.length){const i=Math.max(0,Math.min(c.data.length-1,Math.round(l))),b=c.data[i];let best=null,bd=1e9;for(const v of [b.open,b.high,b.low,b.close]){const yy=c.se.priceToCoordinate(v);if(yy==null)continue;const d=Math.abs(yy-y);if(d<bd){bd=d;best=v}}if(best!=null&&(DR.mag==2||bd<=24)){p=best;t=c.us[i]}}return[t,p]}
+const drPW=()=>{try{return PM.cur.ch.priceScale('right').width()||64}catch(e){return 64}},drTH=()=>{try{return PM.cur.ch.timeScale().height()||26}catch(e){return 26}};
+/* geometry and hit tests */
+const dSeg=(px,py,ax,ay,bx,by)=>{const dx=bx-ax,dy=by-ay,L=dx*dx+dy*dy;let t=L?((px-ax)*dx+(py-ay)*dy)/L:0;t=Math.max(0,Math.min(1,t));return Math.hypot(px-(ax+t*dx),py-(ay+t*dy))};
+function drFar(a,b,mode,W){const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1,k=5000/L;return{a:mode=='ext'?{x:a.x-dx*k,y:a.y-dy*k}:a,b:{x:a.x+dx*k,y:a.y+dy*k}}}
+function drPos(sh){const P=sh.pts.map(drPx),E=P[0],S=P[1],T=P[2],X=P[3];return{E,S,T,X,x0:E.x,x1:X.x}}
+function drBody(sh,x,y,W,H){const P=sh.pts.map(drPx);if(P.some(q=>q.x==null||q.y==null||isNaN(q.x)))return false;const k=sh.k,A=P[0],B=P[1],tol=6;
+ if(k=='trend'||k=='arrow')return dSeg(x,y,A.x,A.y,B.x,B.y)<tol;
+ if(k=='ray'||k=='ext'){const f=drFar(A,B,k,W);return dSeg(x,y,f.a.x,f.a.y,f.b.x,f.b.y)<tol}
+ if(k=='hline')return Math.abs(y-A.y)<tol;if(k=='hray')return Math.abs(y-A.y)<tol&&x>=A.x-tol;if(k=='vline')return Math.abs(x-A.x)<tol;
+ if(k=='rect'||k=='fib')return x>=Math.min(A.x,B.x)-tol&&x<=Math.max(A.x,B.x)+tol&&y>=Math.min(A.y,B.y)-tol&&y<=Math.max(A.y,B.y)+tol;
+ if(k=='chan'){const C=P[2],dy=C.y-(A.y+(B.y-A.y)*((C.x-A.x)/((B.x-A.x)||1)));return dSeg(x,y,A.x,A.y,B.x,B.y)<tol||dSeg(x,y,A.x,A.y+dy,B.x,B.y+dy)<tol}
+ if(k=='long'||k=='short'){const q=drPos(sh),ys=[q.E.y,q.S.y,q.T.y];return x>=q.x0-tol&&x<=q.x1+tol&&y>=Math.min(...ys)-tol&&y<=Math.max(...ys)+tol}
+ if(k=='text'){const w=(sh.txt||'').length*8+10;return x>=A.x-4&&x<=A.x+w&&y>=A.y-18&&y<=A.y+6}
+ if(k=='brush'){for(let i=1;i<P.length;i++)if(dSeg(x,y,P[i-1].x,P[i-1].y,P[i].x,P[i].y)<tol)return true;return false}return false}
+function drHandle(sh,x,y){const P=sh.pts.map(drPx);if(sh.k=='brush'||sh.k=='hline'&&false)return -1;for(let i=0;i<P.length;i++){if(sh.k=='hline'||sh.k=='vline'||sh.k=='hray'||sh.k=='text'){if(i>0)break}if(Math.hypot(P[i].x-x,P[i].y-y)<=9)return i}return -1}
+/* drawing */
+function drShape(g,sh,PW,PH,selected){const P=sh.pts.map(drPx);if(!P.length||P.some(q=>q.x==null||q.y==null||isNaN(q.x)||isNaN(q.y)))return;const k=sh.k,A=P[0],B=P[1]||A,c=sh.c||'#4c8dff';
+ g.lineWidth=sh.w||2;g.strokeStyle=c;g.fillStyle=c;g.setLineDash(sh.ls?[7,5]:[]);g.font='12px sans-serif';g.textBaseline='middle';
+ const L=(a,b)=>{g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()},tag=(txt,x,y,col)=>{const w=g.measureText(txt).width+10;g.setLineDash([]);g.fillStyle=col||c;g.fillRect(x,y-9,w,18);g.fillStyle='#fff';g.fillText(txt,x+5,y+.5);g.fillStyle=c};
+ if(k=='trend')L(A,B);else if(k=='ray'||k=='ext'){const f=drFar(A,B,k,PW);L(f.a,f.b)}
+ else if(k=='arrow'){L(A,B);const a=Math.atan2(B.y-A.y,B.x-A.x),h=12;g.setLineDash([]);g.beginPath();g.moveTo(B.x,B.y);g.lineTo(B.x-h*Math.cos(a-.45),B.y-h*Math.sin(a-.45));g.lineTo(B.x-h*Math.cos(a+.45),B.y-h*Math.sin(a+.45));g.closePath();g.fill()}
+ else if(k=='hline'){L({x:0,y:A.y},{x:PW,y:A.y});tag(pmF(sh.pts[0][1]),PW-70,A.y)}
+ else if(k=='hray'){L(A,{x:PW,y:A.y});tag(pmF(sh.pts[0][1]),PW-70,A.y)}
+ else if(k=='vline')L({x:A.x,y:0},{x:A.x,y:PH});
+ else if(k=='rect'){g.fillStyle=drHex(c,.15);g.fillRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(B.x-A.x),Math.abs(B.y-A.y));g.strokeRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(B.x-A.x),Math.abs(B.y-A.y))}
+ else if(k=='chan'){const C=P[2]||B,dy=C.y-(A.y+(B.y-A.y)*((C.x-A.x)/((B.x-A.x)||1)));g.fillStyle=drHex(c,.1);g.beginPath();g.moveTo(A.x,A.y);g.lineTo(B.x,B.y);g.lineTo(B.x,B.y+dy);g.lineTo(A.x,A.y+dy);g.closePath();g.fill();L(A,B);L({x:A.x,y:A.y+dy},{x:B.x,y:B.y+dy});g.setLineDash([4,4]);L({x:A.x,y:A.y+dy/2},{x:B.x,y:B.y+dy/2})}
+ else if(k=='fib'){const x0=Math.min(A.x,B.x),x1=Math.max(A.x,B.x),pa=sh.pts[0][1],pb=sh.pts[1][1];let prev=null;DR_FIB.forEach((l,i)=>{const p=pb+(pa-pb)*l,y=drY(p);if(y==null)return;if(prev!=null){g.fillStyle=drHex(c,i%2?.05:.1);g.fillRect(x0,Math.min(prev,y),x1-x0,Math.abs(y-prev))}prev=y;g.strokeStyle=drHex(c,.9);g.setLineDash([]);g.lineWidth=1;L({x:x0,y},{x:x1,y});g.fillStyle=c;g.fillText(l+'  ('+pmF(p)+')',x0+4,y-8)});g.strokeStyle=drHex(c,.6);g.setLineDash([4,4]);L(A,B)}
+ else if(k=='long'||k=='short'){const q=drPos(sh),E=sh.pts[0][1],S=sh.pts[1][1],T=sh.pts[2][1],w=q.x1-q.x0,risk=Math.abs(E-S),rew=Math.abs(T-E),rr=risk?rew/risk:0;g.fillStyle='rgba(38,166,154,.22)';g.fillRect(q.x0,Math.min(q.E.y,q.T.y),w,Math.abs(q.T.y-q.E.y));g.fillStyle='rgba(239,83,80,.22)';g.fillRect(q.x0,Math.min(q.E.y,q.S.y),w,Math.abs(q.S.y-q.E.y));
+  g.setLineDash([]);g.lineWidth=1.5;g.strokeStyle='#26a69a';L({x:q.x0,y:q.T.y},{x:q.x1,y:q.T.y});g.strokeStyle='#ef5350';L({x:q.x0,y:q.S.y},{x:q.x1,y:q.S.y});g.strokeStyle='#cfd3dc';L({x:q.x0,y:q.E.y},{x:q.x1,y:q.E.y});g.fillStyle='#cfd3dc';
+  g.fillText(`Target ${pmF(rew)} pts ($${(rew*2).toFixed(0)} per contract)`,q.x0+6,(q.E.y+q.T.y)/2);g.fillText(`Stop ${pmF(risk)} pts ($${(risk*2).toFixed(0)} per contract)   |   Risk : Reward  1 : ${rr.toFixed(2)}`,q.x0+6,(q.E.y+q.S.y)/2);g.fillText(pmF(E),q.x0+6,q.E.y-8)}
+ else if(k=='measure'){const d=sh.pts[1][1]-sh.pts[0][1],pc=d/sh.pts[0][1]*100,bars=Math.round(drT2L(sh.pts[1][0])-drT2L(sh.pts[0][0])),sec=Math.abs(sh.pts[1][0]-sh.pts[0][0]),tm=sec>=86400?(sec/86400).toFixed(1)+' days':Math.floor(sec/3600)+'h '+Math.round(sec%3600/60)+'m',col=d>=0?'#26a69a':'#ef5350';g.fillStyle=drHex(col,.18);g.strokeStyle=col;g.fillRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(B.x-A.x),Math.abs(B.y-A.y));g.setLineDash([5,4]);g.lineWidth=1;g.strokeRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(B.x-A.x),Math.abs(B.y-A.y));
+  const txt=`${d>=0?'+':''}${d.toFixed(2)} pts (${pc.toFixed(2)}%)   $${(d*2).toFixed(0)} per contract   ${Math.abs(bars)} candles   ${tm}`;g.font='bold 12px sans-serif';const tw=g.measureText(txt).width+14,tx=Math.min(Math.max(4,(A.x+B.x)/2-tw/2),PW-tw-4),ty=d>=0?Math.min(A.y,B.y)-24:Math.max(A.y,B.y)+8;g.setLineDash([]);g.fillStyle=col;g.fillRect(tx,ty,tw,20);g.fillStyle='#fff';g.fillText(txt,tx+7,ty+10.5)}
+ else if(k=='text'){g.font='14px sans-serif';g.fillStyle=c;g.fillText(sh.txt||'',A.x,A.y)}
+ else if(k=='brush'){g.beginPath();P.forEach((q,i)=>i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y));g.stroke()}
+ if(selected&&k!='measure'){g.setLineDash([]);g.lineWidth=1.5;const hs=(k=='brush')?[P[0],P[P.length-1]]:(k=='hline'||k=='vline'||k=='hray'||k=='text')?[A]:P;for(const q of hs){g.fillStyle='#fff';g.strokeStyle=c;g.beginPath();g.arc(q.x,q.y,5,0,7);g.fill();g.stroke()}}}
+function drRender(){const cv=$('pm_cv');if(!cv||!PM.cur)return;const wr=$('pm_ch'),W=wr.clientWidth,H=wr.clientHeight,dpr=devicePixelRatio||1;if(cv.width!=Math.round(W*dpr)||cv.height!=Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+'px';cv.style.height=H+'px'}
+ const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);DR.pw=drPW();DR.th=drTH();const PW=W-DR.pw,PH=H-DR.th;g.save();g.beginPath();g.rect(0,0,PW,PH);g.clip();
+ if(!DR.hide)for(const sh of PM.dr)drShape(g,sh,PW,PH,sh.id==DR.sel&&DR.tool=='cursor');if(DR.draft)drShape(g,DR.draft,PW,PH,false);if(DR.meas)drShape(g,DR.meas,PW,PH,false);g.restore()}
+function drLoop(){if(curView=='plan'&&PM.cur&&PM.built&&$('pm_cv')){const c=PM.cur,r=c.ch.timeScale().getVisibleLogicalRange(),sg=(r?r.from.toFixed(2)+'|'+r.to.toFixed(2):'')+'|'+(c.se.coordinateToPrice(0)||0).toFixed(3)+'|'+(c.se.coordinateToPrice(400)||0).toFixed(3)+'|'+$('pm_ch').clientWidth;if(sg!=DR.sig||DR.dirty){DR.sig=sg;DR.dirty=0;drRender()}}requestAnimationFrame(drLoop)}
+/* mouse */
+function drXY(e){const r=$('pm_ch').getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}
+const drIn=(x,y)=>x>=0&&y>=0&&x<=$('pm_ch').clientWidth-DR.pw&&y<=$('pm_ch').clientHeight-DR.th;
+function drMake(k,pt){const s={id:Date.now()+Math.random(),k,pts:[pt],c:DR.col,w:DR.w,ls:DR.ls};if(DR_N[k]>1)s.pts=[pt,pt];return s}
+function drFinish(sh){const k=sh.k;if(k=='long'||k=='short'){const E=sh.pts[0],S=sh.pts[1],T=[E[0],E[1]+(E[1]-S[1])*2];sh.pts=[E,[E[0],S[1]],T,[E[0]+12*PM.cur.s,E[1]]]}else if(k=='chan'&&sh.pts.length>3)sh.pts=sh.pts.slice(0,3);
+ if(k=='brush'){const P=sh.pts;if(P.length>200){const q=[];const st=(P.length-1)/199;for(let i=0;i<200;i++)q.push(P[Math.round(i*st)]);sh.pts=q}}
+ delete sh.i;DR.draft=null;if(k=='measure'){DR.meas=sh}else{drPush();PM.dr.push(sh);DR.sel=sh.id;pmDirty()}if(!DR.keep||k=='measure')DR.tool='cursor';drUI()}
+function drDown(e){if(e.button!==0||!PM.cur)return;const [x,y]=drXY(e);if(!drIn(x,y))return;const t=DR.tool;
+ if(t!='cursor'){e.stopPropagation();e.preventDefault();DR.meas=null;const pt=drPt(x,y,true);
+  if(t=='brush'){DR.draft={id:0,k:'brush',pts:[pt],c:DR.col,w:DR.w,ls:DR.ls};DR.drag={mode:'brush'};DR.dirty=1;return}
+  if(DR_N[t]==1){const s=drMake(t,pt);if(t=='text'){const v=prompt('Text note:','');if(!v){return}s.txt=v}drFinish(s);return}
+  if(!DR.draft){DR.draft=drMake(t,pt);DR.draft.i=1;DR.drag={mode:'new',x0:x,y0:y,moved:0}}
+  else{const d=DR.draft;d.pts[d.i]=pt;d.i++;if(d.i>=DR_N[t])drFinish(d);else d.pts[d.i]=pt}
+  DR.dirty=1;return}
+ if(DR.lock||DR.hide)return;
+ const sel=PM.dr.find(s=>s.id==DR.sel);if(sel){const h=drHandle(sel,x,y);if(h>=0){e.stopPropagation();e.preventDefault();DR.drag={mode:'pt',sh:sel,i:h,moved:0};return}}
+ for(let i=PM.dr.length-1;i>=0;i--){const s=PM.dr[i];if(drBody(s,x,y,0,0)){e.stopPropagation();e.preventDefault();DR.sel=s.id;DR.drag={mode:'move',sh:s,x0:x,y0:y,orig:s.pts.map(drPx),moved:0};$('dr_c').value=s.c;$('dr_w').value=s.w;$('dr_l').value=s.ls||0;DR.dirty=1;return}}
+ if(DR.sel!=null){DR.sel=null;DR.dirty=1}}
+function drMove(e){if(!PM.cur||curView!='plan')return;const [x,y]=drXY(e),D=DR.drag,w=$('pm_wrap');
+ if(D&&D.mode=='brush'&&DR.draft){const p=DR.draft.pts,l=drPx(p[p.length-1]);if(Math.hypot(l.x-x,l.y-y)>3)p.push(drPt(x,y,false));DR.dirty=1;return}
+ if(DR.draft){const d=DR.draft;d.pts[d.i]=drPt(x,y,true);if(D&&D.mode=='new'&&Math.hypot(x-D.x0,y-D.y0)>6)D.moved=1;DR.dirty=1;return}
+ if(D&&(D.mode=='pt'||D.mode=='move')){if(!D.moved){if(Math.hypot(x-(D.x0??x),y-(D.y0??y))<3&&D.mode=='move')return;drPush();D.moved=1}const s=D.sh;
+  if(D.mode=='move'){const dx=x-D.x0,dy=y-D.y0;s.pts=D.orig.map(q=>drPt(q.x+dx,q.y+dy,false))}
+  else{const q=drPt(x,y,true),i=D.i;if((s.k=='long'||s.k=='short')&&(i==1||i==2))s.pts[i]=[s.pts[i][0],q[1]];else if((s.k=='long'||s.k=='short')&&i==3)s.pts[3]=[q[0],s.pts[3][1]];else s.pts[i]=q}
+  DR.dirty=1;return}
+ if(w){let hit=false;if(DR.tool=='cursor'&&!DR.lock&&!DR.hide&&drIn(x,y)){const sel=PM.dr.find(s=>s.id==DR.sel);hit=(sel&&drHandle(sel,x,y)>=0)||PM.dr.some(s=>drBody(s,x,y,0,0))}w.classList.toggle('hit',hit)}}
+function drUp(e){const D=DR.drag;if(!D)return;const [x,y]=drXY(e);
+ if(D.mode=='brush'&&DR.draft){DR.drag=null;if(DR.draft.pts.length>2)drFinish(DR.draft);else DR.draft=null;return}
+ if(D.mode=='new'&&DR.draft){const d=DR.draft;if(D.moved){d.pts[d.i]=drPt(x,y,true);d.i++;if(d.i>=DR_N[d.k])drFinish(d);else d.pts[d.i]=d.pts[d.i-1]}DR.drag=null;return}
+ if(D.moved)pmDirty();DR.drag=null;DR.dirty=1}
+function drKey(e){if(curView!='plan'||!PM.cur)return;const tg=e.target&&e.target.tagName;if(['INPUT','TEXTAREA','SELECT'].includes(tg))return;
+ if(e.key=='Escape'){DR.draft=null;DR.drag=null;DR.meas=null;DR.sel=null;drTool('cursor')}
+ else if((e.key=='Delete'||e.key=='Backspace')&&DR.sel!=null&&!DR.lock){e.preventDefault();drAct('del')}
+ else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='z'){e.preventDefault();drAct(e.shiftKey?'redo':'undo')}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='y'){e.preventDefault();drAct('redo')}
+ else if(e.altKey){const m={t:'trend',h:'hline',v:'vline',r:'rect',f:'fib'}[e.key.toLowerCase()];if(m){e.preventDefault();drTool(m)}}}
+function drDbl(e){const [x,y]=drXY(e),s=[...PM.dr].reverse().find(s=>s.k=='text'&&drBody(s,x,y,0,0));if(s&&!DR.lock){const v=prompt('Edit text note:',s.txt||'');if(v!=null){drPush();s.txt=v;pmDirty();DR.dirty=1}}}
+function drInit(){const w=$('pm_wrap');w.addEventListener('mousedown',drDown,true);w.addEventListener('dblclick',drDbl);window.addEventListener('mousemove',drMove);window.addEventListener('mouseup',drUp);window.addEventListener('keydown',drKey);drUI();requestAnimationFrame(drLoop)}
 try{if(localStorage.winlen)$('winlen').value=localStorage.winlen}catch(e){}
 loadLogs();setView('dash');renderDash();
 </script></body></html>"""
@@ -1187,7 +1399,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v31 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v35 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
