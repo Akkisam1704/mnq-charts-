@@ -1,7 +1,7 @@
 """MNQ Trade Charts - local web app. Run: py app.py  (opens http://127.0.0.1:8765)
 Needs only: pip install requests"""
 import base64, hashlib, hmac, os, json, re, time, threading, webbrowser, requests
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -79,7 +79,7 @@ def kv_keys(prefix):
     return sorted(k for k in _file_kv() if k.startswith(prefix))
 
 
-BASE = "https://api.topstepx.com"
+BASE = os.environ.get("TOPSTEPX_BASE", "https://api.topstepx.com")
 S = requests.Session()
 AUTH, CONTRACTS = {}, []
 
@@ -341,6 +341,186 @@ def open_dir(b):
     return {"ok": True}
 
 
+# ---------- candle library: 1-minute MNQ candles kept in our own storage, used by the Replay / backtest tab ----------
+CANDLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "candles")
+LIB = {"running": False, "msg": "", "err": "", "t0": 0, "saved": 0}
+LIB_LOCK = threading.Lock()
+
+
+def lib_day_get(d):
+    if DB_URL:
+        return kv_get("cx:" + d) or []
+    try:
+        return json.load(open(os.path.join(CANDLES, d + ".json"), encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def lib_day_put(d, rows):
+    if DB_URL:
+        kv_set("cx:" + d, rows)
+        return
+    os.makedirs(CANDLES, exist_ok=True)
+    json.dump(rows, open(os.path.join(CANDLES, d + ".json"), "w", encoding="utf-8"), separators=(",", ":"))
+
+
+def lib_days():
+    if DB_URL:
+        return [k[3:] for k in kv_keys("cx:")]
+    return sorted(f[:-5] for f in os.listdir(CANDLES) if f.endswith(".json")) if os.path.isdir(CANDLES) else []
+
+
+def lib_store(bars):
+    """bars: TopstepX bar dicts. Merged into the per-day lists by candle time (no duplicates). Returns number of new candles."""
+    by, new = {}, 0
+    for x in bars:
+        t = int(datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp())
+        by.setdefault(datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d"), {})[t] = [t, x["o"], x["h"], x["l"], x["c"], x.get("v") or 0]
+    meta = kv_get("cxmeta") or {}
+    for d, rows in by.items():
+        old = {r[0]: r for r in lib_day_get(d)}
+        new += len([t for t in rows if t not in old])
+        old.update(rows)
+        lib_day_put(d, [old[t] for t in sorted(old)])
+        lo, hi = min(rows), max(rows)
+        meta["first"] = min(meta.get("first") or lo, lo)
+        meta["last"] = max(meta.get("last") or hi, hi)
+    kv_set("cxmeta", meta)
+    return new
+
+
+def lib_call(path, tok, body):
+    for k in range(4):
+        try:
+            return api(path, tok, body)
+        except Exception as e:
+            if k == 3:
+                raise
+            time.sleep(4 * (k + 1))  # TopstepX limits how fast history can be asked for; wait and retry
+
+
+def lib_fetch(tok, a, b):
+    """1-minute bars between unix times a and b, from the contract that was the busy front month at that time."""
+    mid = datetime.fromtimestamp((a + b) // 2, timezone.utc)
+    ids = []
+    for dd in (0, -12, 12):
+        c = candidates(tok, "", mid + timedelta(days=dd))[0]
+        if c[0] not in [x[0] for x in ids]:
+            ids.append(c)
+    spans = [(a, b)]
+    if len(ids) > 1:  # near a contract roll: decide day by day, so the switch happens on the right day
+        spans = [(x, min(x + 86400, b)) for x in range(a, b, 86400)]
+    out = []
+    for x, y in spans:
+        best = None
+        for cid, _ in ids:
+            d = lib_call("/api/History/retrieveBars", tok, {
+                "contractId": cid, "live": False, "startTime": datetime.fromtimestamp(x, timezone.utc).isoformat(),
+                "endTime": datetime.fromtimestamp(y, timezone.utc).isoformat(), "unit": 2, "unitNumber": 1,
+                "limit": 20000, "includePartialBar": False})
+            bb = d.get("bars") or []
+            vol = sum((q.get("v") or 0) for q in bb)
+            if bb and (not best or vol > best[0]):
+                best = (vol, bb)
+            time.sleep(0.5)
+        if best:
+            out += best[1]
+    return out
+
+
+def lib_sync(user, key, days):
+    tok = login(user, key)
+    meta = kv_get("cxmeta") or {}
+    now = int(time.time())
+    W = 7 * 86400
+    if not meta.get("first") and not days:
+        days = 90
+    saved = 0
+    # 1) catch up from where we stopped until now (oldest first)
+    if meta.get("first"):
+        a = (meta.get("scanned") or meta["last"]) - 3600
+        while a < now:
+            b = min(a + W, now)
+            LIB["msg"] = "Catching up: " + datetime.fromtimestamp(a, timezone.utc).strftime("%d %b %Y")
+            saved += lib_store(lib_fetch(tok, a, b))
+            LIB["saved"] = saved
+            meta = kv_get("cxmeta") or {}
+            meta["scanned"] = b
+            kv_set("cxmeta", meta)
+            a = b
+    # 2) go back in time (newest first) until the wanted start, or until TopstepX has nothing older
+    if days:
+        floor = now - int(days) * 86400
+        edge = (meta.get("first") or now)
+        empty = 0
+        while edge > floor and empty < 3:
+            a = max(edge - W, floor)
+            LIB["msg"] = "Downloading older candles: " + datetime.fromtimestamp(a, timezone.utc).strftime("%d %b %Y")
+            n = lib_store(lib_fetch(tok, a, edge))
+            saved += n
+            LIB["saved"] = saved
+            empty = 0 if n else empty + 1
+            edge = a
+            meta = kv_get("cxmeta") or {}
+            if not meta.get("scanned"):
+                meta["scanned"] = now
+                kv_set("cxmeta", meta)
+    LIB["msg"] = f"Done. {saved} new candles saved."
+
+
+def lib_start(user, key, days):
+    with LIB_LOCK:
+        if LIB["running"]:
+            return False
+        LIB.update(running=True, msg="Starting...", err="", t0=time.time(), saved=0)
+
+    def run():
+        try:
+            lib_sync(user, key, days)
+        except Exception as e:
+            LIB["err"] = str(e)
+        finally:
+            LIB["running"] = False
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def lib_auto():
+    """Keeps the library growing by itself every 10 minutes while the app is running (needs the TopstepX login saved on the server)."""
+    time.sleep(30)
+    while True:
+        u, k = os.environ.get("TOPSTEPX_USERNAME"), os.environ.get("TOPSTEPX_API_KEY")
+        try:
+            if u and k and (kv_get("cxmeta") or {}).get("first"):
+                lib_start(u, k, 0)
+        except Exception:
+            pass
+        time.sleep(600)
+
+
+def lib_api(path, b):
+    if path == "/api/lib_status":
+        meta = kv_get("cxmeta") or {}
+        return {"running": LIB["running"], "msg": LIB["msg"], "err": LIB["err"], "saved": LIB["saved"],
+                "first": meta.get("first"), "last": meta.get("last"), "scanned": meta.get("scanned"), "list": lib_days()}
+    if path == "/api/lib_sync":
+        u = os.environ.get("TOPSTEPX_USERNAME") or b.get("username", "")
+        k = os.environ.get("TOPSTEPX_API_KEY") or b.get("apiKey", "")
+        if not u or not k:
+            raise Exception("Enter your TopstepX username and API key in Settings first.")
+        login(u, k)  # fail now (with a clear message) if the login is wrong
+        return {"started": lib_start(u, k, max(0, min(int(b.get("days") or 0), 800)))}
+    if path == "/api/lib_get":
+        a, e = int(b["start"]), int(b["end"])
+        e = min(e, a + 12 * 86400)
+        out, d = [], datetime.fromtimestamp(a, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        while d.timestamp() <= e:
+            out += [r for r in lib_day_get(d.strftime("%Y-%m-%d")) if a <= r[0] <= e]
+            d += timedelta(days=1)
+        return {"b": out}
+    raise Exception("unknown " + path)
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -401,6 +581,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(ts_status(b)).encode(), "application/json")
             if self.path.startswith("/api/review_") or self.path.startswith("/api/ai_"):
                 return self.send(200, json.dumps(rev_api(self.path, b)).encode(), "application/json")
+            if self.path.startswith("/api/lib_"):
+                return self.send(200, json.dumps(lib_api(self.path, b)).encode(), "application/json")
             if self.path.startswith("/api/plan_"):
                 return self.send(200, json.dumps(plan_api(self.path, b)).encode(), "application/json")
             if self.path.startswith("/api/log_"):
@@ -466,7 +648,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v40</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v42</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -529,11 +711,11 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 </style></head><body>
 <header id="top">
 <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#2b2f4a"/><path d="M7 17l4-5 3 3 5-7" fill="none" stroke="#8f86ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>MNQ Journal</b></div>
-<nav id="nav"><button data-v="dash" onclick="showDash()">Dashboard</button><button data-v="daily" onclick="showJournal()">Daily log</button><button data-v="accts" onclick="showAccts()">Accounts</button><button data-v="trades" onclick="showTrades()">Trades &amp; chart</button><button data-v="summary" onclick="showSummary()">Summary</button><button data-v="pat" onclick="showPatterns()">Patterns</button><button data-v="hab" onclick="showHabits()">Habits</button><button data-v="plan" onclick="showPlan()">Plan</button></nav>
+<nav id="nav"><button data-v="dash" onclick="showDash()">Dashboard</button><button data-v="daily" onclick="showJournal()">Daily log</button><button data-v="accts" onclick="showAccts()">Accounts</button><button data-v="trades" onclick="showTrades()">Trades &amp; chart</button><button data-v="summary" onclick="showSummary()">Summary</button><button data-v="pat" onclick="showPatterns()">Patterns</button><button data-v="hab" onclick="showHabits()">Habits</button><button data-v="plan" onclick="showPlan()">Plan</button><button data-v="rp" onclick="showReplay()">Replay</button></nav>
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v40</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v42</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -547,7 +729,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <button type="button" onclick="testTS()">Test TopstepX connection</button><div id="tsres" class="mu" style="line-height:1.5"></div>
 </div>
 <main><div id="left"><div id="flt"></div><div id="list"><div class="it">Enter login, then choose your CSV.</div></div></div>
-<div id="right"><div id="bar"></div><div id="st"></div><div id="dash"></div><div id="chart" style="display:none"></div><div id="det" style="display:none"></div><div id="note" style="display:none"></div><div id="sum" style="display:none"></div><div id="jr" style="display:none"></div><div id="ac" style="display:none"></div><div id="pt" style="display:none"></div><div id="hb" style="display:none"></div><div id="pm" style="display:none"></div></div></main><div id="toast"></div>
+<div id="right"><div id="bar"></div><div id="st"></div><div id="dash"></div><div id="chart" style="display:none"></div><div id="det" style="display:none"></div><div id="note" style="display:none"></div><div id="sum" style="display:none"></div><div id="jr" style="display:none"></div><div id="ac" style="display:none"></div><div id="pt" style="display:none"></div><div id="hb" style="display:none"></div><div id="pm" style="display:none"></div><div id="rp" style="display:none"></div></div></main><div id="toast"></div>
 <script>
 const CLOUD=__CLOUD__;
 const $=id=>document.getElementById(id);
@@ -817,7 +999,7 @@ function renderAccts(){const box=$('ac'),all=acctNames();
  ${tblHtml}`:'<div class="note2">No account is ticked. Click an account name above to show it on the graphs.</div>'}`}
 let dashRange='all',curView='dash',eqD=null;
 function setView(v){curView=v;sumOn=v=='summary';const tr=v=='trades',dp=(id,on,k)=>{$(id).style.display=on?k:'none'};
- dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('pt',v=='pat','block');dp('hb',v=='hab','block');dp('pm',v=='plan','block');dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
+ dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('pt',v=='pat','block');dp('hb',v=='hab','block');dp('pm',v=='plan','block');dp('rp',v=='rp','block');if(v!='rp'&&typeof rpLeave=='function')rpLeave();dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
  if(typeof document!='undefined'&&document.querySelectorAll)document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('act',b.dataset.v==v))}
 function showDash(){flt.day='all';setView('dash');renderDash();st('')}
 function showTrades(){const v=view();if(!v.length){setView('trades');renderList();st(trades.length?'No trades match the filters.':'Load a trade CSV first.',1);return}show(sel>=0&&v.includes(sel)?sel:v[0])}
@@ -1822,6 +2004,125 @@ function piModalHtml(){return`<div id="pi_modal" style="display:none;position:fi
 
 try{if(localStorage.winlen)$('winlen').value=localStorage.winlen}catch(e){}
 loadLogs();setView('dash');renderDash();
+/* ===== Replay / backtest: candles come from the saved library (/api/lib_*) ===== */
+var RP={tf:'5m',bars:[],i:0,f:0,play:0,speed:60,lib:null,c:[],ch:null,se:null,pl:[],pos:null,trades:[],raf:0,lt:0,stop:0,built:0,ext:0,noMore:0,d0:Infinity,oc:{},poll:null,busy:0,wasRun:0,dset:0,real:null,rl:[]};
+const RP_TF={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},RP_N={'1m':150,'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},
+RP_SP=[['Real time (1x)',1],['5x',5],['15x',15],['30x',30],['1 minute per second',60],['2 minutes per second',120],['5 minutes per second',300],['15 minutes per second',900],['30 minutes per second',1800],['1 hour per second',3600]],
+RP_DUR=[['No limit','0'],['15 minutes','15'],['30 minutes','30'],['1 hour','60'],['2 hours','120'],['2.5 hours','150'],['4 hours','240'],['Until 4:00 pm New York (cash close)','close'],['Until 5:00 pm New York (day end)','eod']],
+rpU=(t,m)=>{const h=Math.floor(t/3600),k='n'+h;RP.oc[k]??=off(PM_NY,h*3600000);const s=m*60;return Math.floor((t+RP.oc[k]-64800)/s)*s+64800-RP.oc[k]},
+rpZ=u=>{const z=$('disptz').value,h=Math.floor(u/3600),k='z'+z+h;RP.oc[k]??=off(z,h*3600000);return u+RP.oc[k]},
+rpM=()=>RP_TF[RP.tf],
+rpLW=x=>({time:rpZ(x.u),open:x.open,high:x.high,low:x.low,close:x.close}),
+rpNow=()=>{const B=RP.bars;if(!B.length)return 0;return RP.i<B.length?B[RP.i].time+60*RP.f:B[B.length-1].time+60},
+rpT=(ts,tz,full)=>new Intl.DateTimeFormat('en-GB',full?{timeZone:tz,weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}:{timeZone:tz,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(ts*1000)),
+rpD=ts=>new Intl.DateTimeFormat('en-GB',{timeZone:PM_NY,day:'2-digit',month:'short',year:'numeric'}).format(new Date(ts*1000)),
+rpUsd=v=>(v<0?'-':'')+'$'+Math.abs(v).toFixed(2),
+rpH=()=>Math.max(460,Math.min(820,innerHeight-270));
+function rpLeave(){if(RP&&RP.play)rpPause()}
+function rpSay(m,e){const el=$('rp_msg');if(el){el.textContent=m||'';el.style.color=e?'#ef5350':'#9aa3b8'}}
+function rpAdd(c,x,m){const u=rpU(x.time,m),L=c[c.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close;L.v+=x.volume||0;return c.length-1}c.push({u,open:x.open,high:x.high,low:x.low,close:x.close,v:x.volume||0});return c.length-1}
+function rpPartial(){const x=RP.bars[RP.i];if(!x||RP.f<=0)return null;const tk=v=>Math.round(v*4)/4,f=Math.min(RP.f,.999),P=x.close>=x.open?[x.open,x.low,x.high,x.close]:[x.open,x.high,x.low,x.close],s=f*3,k=Math.min(2,Math.floor(s)),cur=P[k]+(P[k+1]-P[k])*(s-k);let hi=x.open,lo=x.open;for(let j=0;j<=k;j++){hi=Math.max(hi,P[j]);lo=Math.min(lo,P[j])}return{time:x.time,open:x.open,high:Math.max(hi,tk(cur)),low:Math.min(lo,tk(cur)),close:tk(cur),volume:(x.volume||0)*f}}
+function rpPart(){const p=rpPartial();if(!p)return null;const u=rpU(p.time,rpM()),L=RP.c[RP.c.length-1];return L&&L.u==u?{u,open:L.open,high:Math.max(L.high,p.high),low:Math.min(L.low,p.low),close:p.close}:{u,open:p.open,high:p.high,low:p.low,close:p.close}}
+function rpPx(){const p=rpPartial();if(p)return p.close;return RP.i>0&&RP.bars.length?RP.bars[Math.min(RP.i,RP.bars.length)-1].close:null}
+function rpEnsureChart(){if(RP.ch)return;const el=$('rp_ch'),up=$('cup').value,dn=$('cdn').value;el.style.height=rpH()+'px';RP.ch=LightweightCharts.createChart(el,{width:Math.max(500,el.clientWidth||700),height:rpH(),layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:13},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:84},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:8}});RP.se=RP.ch.addCandlestickSeries({upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderUpColor:up,borderDownColor:dn,borderVisible:false})}
+function rpRebuild(fit){rpEnsureChart();const m=rpM(),c=[];for(let k=0;k<RP.i&&k<RP.bars.length;k++)rpAdd(c,RP.bars[k],m);RP.c=c;RP.d0=Infinity;const data=c.map(rpLW),q=rpPart();if(q){const d=rpLW(q);if(data.length&&data[data.length-1].time==d.time)data[data.length-1]=d;else data.push(d)}
+ RP.se.setData(data);if(fit){const n=Math.min(RP_N[RP.tf],data.length);RP.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+8})}rpRealSync();rpLines();rpMarkers();rpInfo();rpTrUI()}
+function rpPaint(){if(!RP.se||!RP.bars.length)return;const c=RP.c;try{if(RP.d0<=c.length-1)for(let k=Math.max(0,RP.d0);k<c.length;k++)RP.se.update(rpLW(c[k]));RP.d0=Infinity;const q=rpPart();if(q)RP.se.update(rpLW(q))}catch(e){rpRebuild(false)}rpRealChk()}
+function rpCommitOne(){const x=RP.bars[RP.i];rpChk(x,RP.i,x.time+60);const k=rpAdd(RP.c,x,rpM());if(k<RP.d0)RP.d0=k;RP.i++}
+/* ----- paper trading ----- */
+function rpChk(x,idx,tm){const p=RP.pos;if(!p||idx==p.skip)return;const L=p.side=='L';let h=null;
+ if(L){if(p.sl!=null&&x.low<=p.sl)h=[Math.min(p.sl,x.open),'Stop loss'];else if(p.tp!=null&&x.high>=p.tp)h=[p.tp,'Take profit']}
+ else{if(p.sl!=null&&x.high>=p.sl)h=[Math.max(p.sl,x.open),'Stop loss'];else if(p.tp!=null&&x.low<=p.tp)h=[p.tp,'Take profit']}
+ if(h)rpExit(h[0],h[1],tm)}
+function rpExit(px,why,tm){const p=RP.pos;if(!p)return;const sg=p.side=='L'?1:-1,pts=sg*(px-p.entry),fee=(+$('rp_fee').value||0)*2*p.qty,usd=pts*2*p.qty-fee;RP.trades.push({side:p.side,qty:p.qty,entry:p.entry,exit:px,pts,usd,why,t0:p.t0,t1:tm});RP.pos=null;rpSaveTr();rpLines();rpMarkers();rpTrUI();rpInfo();if(RP.play&&$('rp_stopT').checked&&(why=='Stop loss'||why=='Take profit'))rpPause(why+' hit at '+pmF(px)+'. Paused.')}
+function rpOrder(side){if(!RP.bars.length||RP.i<1){toast('Press "Start here" first, then you can place paper trades.');return}const px=rpPx(),p=RP.pos;if(p&&p.side==side){toast('You are already '+(side=='L'?'long':'short')+'. Close it first, or press the opposite button to reverse.');return}
+ if(p)rpExit(px,'Reversed',rpNow());const q=Math.max(1,Math.floor(+$('rp_q').value||1)),sl=+$('rp_sl').value||0,tp=+$('rp_tp').value||0,sg=side=='L'?1:-1;
+ RP.pos={side,qty:q,entry:px,sl:sl>0?px-sg*sl:null,tp:tp>0?px+sg*tp:null,t0:rpNow(),skip:RP.f>0?RP.i:-1};rpLines();rpMarkers();rpTrUI();rpInfo()}
+function rpFlat(){if(!RP.pos){toast('No open position.');return}rpExit(rpPx(),'Closed by you',rpNow())}
+function rpSaveTr(){try{localStorage.rpTr=JSON.stringify(RP.trades.slice(-500))}catch(e){}}
+function rpClear(){if(RP.pos)rpFlat();if(!RP.trades.length||!confirm('Delete all paper trade results?'))return;RP.trades=[];rpSaveTr();rpMarkers();rpTrUI()}
+function rpLines(){if(!RP.se)return;RP.pl.forEach(l=>{try{RP.se.removePriceLine(l)}catch(e){}});RP.pl=[];const p=RP.pos;if(!p)return;const add=(v,c,t)=>{if(v!=null)RP.pl.push(RP.se.createPriceLine({price:v,color:c,lineStyle:2,lineWidth:1,title:t}))};add(p.entry,'#4c8dff',(p.side=='L'?'Long ':'Short ')+p.qty);add(p.sl,'#ef5350','Stop');add(p.tp,'#26a69a','Target')}
+function rpMarkers(){if(!RP.se)return;const m=rpM(),B=RP.bars,ms=[];if(B.length){const a=B[0].time,z=B[B.length-1].time+60;RP.trades.filter(t=>t.t0>=a&&t.t1<=z).forEach(t=>{const L=t.side=='L';ms.push({time:rpZ(rpU(t.t0,m)),position:L?'belowBar':'aboveBar',color:'#4c8dff',shape:L?'arrowUp':'arrowDown',text:(L?'Buy ':'Sell ')+pmF(t.entry)});ms.push({time:rpZ(rpU(t.t1,m)),position:L?'aboveBar':'belowBar',color:t.usd>=0?'#26a69a':'#ef5350',shape:'circle',text:(t.usd>=0?'+':'')+t.usd.toFixed(0)})});const p=RP.pos;if(p&&p.t0>=a){const L=p.side=='L';ms.push({time:rpZ(rpU(p.t0,m)),position:L?'belowBar':'aboveBar',color:'#4c8dff',shape:L?'arrowUp':'arrowDown',text:(L?'Buy ':'Sell ')+pmF(p.entry)})}}
+ const Rl=RP.real;if(Rl&&B.length){const a=B[0].time;Rl.ev.slice(0,Rl.k).forEach(e=>{const t=e.t,L=t.long;if(t.et<a)return;if(e.type=='in')ms.push({time:rpZ(rpU(t.et,m)),position:L?'belowBar':'aboveBar',color:'#ffb74d',shape:L?'arrowUp':'arrowDown',text:'Me '+(L?'Buy ':'Sell ')+pmF(t.ep)});else ms.push({time:rpZ(rpU(t.xt,m)),position:L?'aboveBar':'belowBar',color:'#ffb74d',shape:'square',text:'Exit '+pmF(t.xp)+' ('+(t.pnl>=0?'+':'')+Math.round(t.pnl)+')'})})}
+ ms.sort((a,b)=>a.time-b.time);try{RP.se.setMarkers(ms)}catch(e){}}
+function rpTrUI(){const T=RP.trades,w=T.filter(t=>t.usd>0),l=T.filter(t=>t.usd<=0),net=T.reduce((a,t)=>a+t.usd,0),gw=w.reduce((a,t)=>a+t.usd,0),gl=-l.reduce((a,t)=>a+t.usd,0);
+ $('rp_res').innerHTML=T.length?`Trades <b>${T.length}</b> | Win rate <b>${(w.length/T.length*100).toFixed(0)}%</b><br>Net <b class="${net>=0?'w':'l'}">${rpUsd(net)}</b> | Profit factor <b>${gl?(gw/gl).toFixed(2):'-'}</b><br>Avg win ${w.length?rpUsd(gw/w.length):'-'} | Avg loss ${l.length?rpUsd(-gl/l.length):'-'}`:'<span class="mu">No paper trades yet.</span>';
+ $('rp_tr').innerHTML=T.length?`<table class="rt"><tr><th>#</th><th>Entered (New York)</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Points</th><th>Net $</th><th>Exit reason</th></tr>${T.slice().reverse().slice(0,200).map((t,k)=>`<tr><td>${T.length-k}</td><td>${rpT(t.t0,PM_NY,1)}</td><td>${t.side=='L'?'Long':'Short'}</td><td>${t.qty}</td><td>${pmF(t.entry)}</td><td>${pmF(t.exit)}</td><td class="${t.pts>=0?'w':'l'}">${t.pts.toFixed(2)}</td><td class="${t.usd>=0?'w':'l'}">${rpUsd(t.usd)}</td><td>${t.why}</td></tr>`).join('')}</table>`:'<div class="mu">Your paper trades will be listed here. They are saved in this browser.</div>'}
+function rpInfo(){const el=$('rp_info');if(!el)return;const B=RP.bars;if(!B.length){el.innerHTML='<span class="mu">Pick a day and time, then press "Start here".</span>';$('rp_pos').innerHTML='<span class="mu">No open position.</span>';return}
+ const t=rpNow(),px=rpPx(),p=RP.pos;el.innerHTML=`<span class="chip2">New York <b>${rpT(t,PM_NY,1)}</b></span><span class="chip2">India <b>${rpT(t,'Asia/Kolkata',1)}</b></span><span class="chip2">Price <b>${pmF(px)}</b></span><span class="chip2">Candles revealed <b>${RP.i}</b> of ${B.length} loaded</span>`;
+ if(p){const u=(p.side=='L'?1:-1)*(px-p.entry),usd=u*2*p.qty;$('rp_pos').innerHTML=`<b>${p.side=='L'?'LONG':'SHORT'} ${p.qty}</b> @ ${pmF(p.entry)}<br>Open P&amp;L: <b class="${usd>=0?'w':'l'}">${u.toFixed(2)} pts / ${rpUsd(usd)}</b>${p.sl!=null?'<br>Stop '+pmF(p.sl):''}${p.tp!=null?'<br>Target '+pmF(p.tp):''}`}else $('rp_pos').innerHTML='<span class="mu">No open position.</span>'}
+/* ----- loading candles from the library ----- */
+async function rpFetch(a,b){const r=await(await fetch('/api/lib_get',{method:'POST',body:JSON.stringify({start:Math.floor(a),end:Math.floor(b)})})).json();if(r.error)throw new Error(r.error);return r.b.map(x=>({time:x[0],open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}))}
+async function rpExtend(){if(RP.ext||RP.noMore||!RP.bars.length)return;RP.ext=1;try{let a=RP.bars[RP.bars.length-1].time+1,got=0;const last=(RP.lib&&RP.lib.last)||0;for(let k=0;k<8&&!got;k++){if(a>last){RP.noMore=1;break}const nb=await rpFetch(a,a+5*86400);if(nb.length){RP.bars=RP.bars.concat(nb);got=1}a+=5*86400}}catch(e){}RP.ext=0}
+async function rpNeed(){if(RP.i>RP.bars.length-600)await rpExtend()}
+async function rpStart(ts0){rpPause();if(RP.busy)return;let ts=ts0;if(typeof ts!='number'){const D=$('rp_d').value,tt=($('rp_t').value||'09:30').split(':').map(Number);if(!D){toast('Pick a day first.');return}ts=pmNyAt(D,tt[0],tt[1]||0)}else{ts=Math.floor(ts/60)*60;$('rp_d').value=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(ts*1000));$('rp_t').value=new Intl.DateTimeFormat('en-GB',{timeZone:PM_NY,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(ts*1000))}RP.busy=1;rpSay('Loading candles from your library...');
+ try{const b=await rpFetch(ts-3*86400,ts+5*86400),i=b.findIndex(x=>x.time>=ts);if(i<0){rpSay('Your library has no candles from that time. Pick another day, or press "Download / update" above (choose a longer "go back" if the day is old).',1);RP.busy=0;return}
+  RP.bars=b;RP.i=Math.max(1,i);RP.f=0;RP.noMore=0;RP.ext=0;if(RP.pos){RP.pos=null;toast('Your open position was discarded because you started a new replay.')}RP.oc={};rpRebuild(true);rpSay(b[i].time-ts>3600?'Nearest candles in the library start at '+rpT(b[i].time,PM_NY)+' New York.':'')}catch(e){rpSay('Could not load candles: '+e.message,1)}RP.busy=0}
+function rpRandom(){const L=RP.lib;if(!L||!L.list||L.list.length<4){toast('Download some candle history first.');return}const ds=L.list.filter(d=>{const w=pmDow(d);return w>0&&w<6}).slice(1,-1);if(!ds.length){toast('Not enough weekdays in the library yet.');return}$('rp_d').value=ds[Math.floor(Math.random()*ds.length)];$('rp_t').value='09:30';rpStart()}
+/* ----- play, pause, stepping ----- */
+function rpPlayUI(){const b=$('rp_pl');if(b){b.textContent=RP.play?'Pause':'Play';b.classList.toggle('on',!!RP.play)}}
+function rpPause(msg){RP.play=0;cancelAnimationFrame(RP.raf);rpPlayUI();if(msg)rpSay(msg);rpInfo()}
+function rpToggle(){RP.play?rpPause():rpPlay()}
+function rpPlay(){if(!RP.bars.length){toast('Press "Start here" first.');return}if(RP.play)return;const d=$('rp_du').value,now=rpNow();let stop=0;
+ if(d=='close'||d=='eod'){const h=d=='close'?16:17;let D=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(now*1000)),u=pmNyAt(D,h,0);if(u<=now+30){D=pmAdd(D,1);u=pmNyAt(D,h,0)}stop=u}else if(+d)stop=now+60*(+d);
+ RP.stop=stop;RP.play=1;RP.lt=performance.now();rpSay('');rpPlayUI();RP.raf=requestAnimationFrame(rpLoop)}
+function rpLoop(ts){if(!RP.play)return;const dt=Math.min(.25,Math.max(0,(ts-RP.lt)/1000));RP.lt=ts;const B=RP.bars;if(RP.i>B.length-600)rpExtend();
+ if(RP.i<B.length){RP.f+=dt*RP.speed/60;while(RP.f>=1&&RP.i<B.length&&RP.play){if(RP.stop&&B[RP.i].time>=RP.stop){RP.f=0;rpPause('Auto-paused: the time you chose is over.');break}rpCommitOne();RP.f-=1}}
+ if(RP.i>=B.length){RP.f=0;if(RP.noMore&&!RP.ext)rpPause('You reached the newest candle in your library. Press "Download / update" to add newer ones.');}
+ if(RP.play&&RP.stop&&rpNow()>=RP.stop)rpPause('Auto-paused: the time you chose is over.');
+ if(RP.play&&RP.pos&&RP.f>0){const p=rpPartial();if(p)rpChk(p,RP.i,rpNow())}
+ rpPaint();rpInfo();if(RP.play)RP.raf=requestAnimationFrame(rpLoop)}
+async function rpOne(){if(!RP.bars.length){toast('Press "Start here" first.');return}rpPause();await rpNeed();if(RP.i>=RP.bars.length)return;RP.f=0;rpCommitOne();rpPaint();rpInfo()}
+async function rpNext(){if(!RP.bars.length){toast('Press "Start here" first.');return}rpPause();await rpNeed();const B=RP.bars,m=rpM();if(RP.i>=B.length)return;const b=rpU(B[RP.i].time,m);let j=RP.i+1;while(j<B.length&&rpU(B[j].time,m)==b)j++;RP.f=0;while(RP.i<j)rpCommitOne();rpPaint();rpInfo()}
+function rpPrev(){if(!RP.bars.length)return;if(RP.pos){toast('Close your open position first, then you can go back.');return}rpPause();const B=RP.bars,m=rpM();if(RP.i<2)return;const b=rpU(B[RP.i-1].time,m);let j=RP.i-1;while(j>1&&rpU(B[j-1].time,m)==b)j--;RP.i=j;RP.f=0;rpRebuild(false)}
+function rpTf(k){RP.tf=k;try{localStorage.rpTf=k}catch(e){}rpTfUI();if(RP.bars.length)rpRebuild(true);rpSpeedUI()}
+function rpTfUI(){document.querySelectorAll('#rp_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==RP.tf))}
+function rpSpeedSel(v){if(v=='c')return;RP.speed=+v;try{localStorage.rpSp=RP.speed}catch(e){}rpSpeedUI()}
+function rpCandSec(v){v=+v;if(!(v>0))return;RP.speed=Math.min(36000,rpM()*60/v);try{localStorage.rpSp=RP.speed}catch(e){}rpSpeedUI(1)}
+function rpSpeedUI(keep){const s=$('rp_sp'),n=$('rp_cs');if(!s)return;const hit=RP_SP.find(x=>Math.abs(x[1]-RP.speed)<1e-9);s.value=hit?String(hit[1]):'c';if(!keep||document.activeElement!=n)n.value=+(rpM()*60/RP.speed).toFixed(2);$('rp_cl').textContent=RP.tf}
+/* ----- library status and download ----- */
+async function rpLibStatus(){try{const r=await(await fetch('/api/lib_status',{method:'POST',body:'{}'})).json();if(r.error)throw new Error(r.error);const was=RP.lib&&RP.lib.running;RP.lib=r;RP.noMore=0;rpLibUI();if(!RP.dset&&r.last){RP.dset=1;$('rp_d').value=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(r.last*1000))}clearTimeout(RP.poll);if(r.running)RP.poll=setTimeout(rpLibStatus,2000)}catch(e){const el=$('rp_lib');if(el)el.innerHTML='<span style="color:#ef5350">Could not read the library: '+esc(e.message)+'</span>'}return RP.lib}
+function rpLibUI(){const L=RP.lib,el=$('rp_lib');if(!el||!L)return;const n=(L.list||[]).length;let h=L.first?`<b>${n}</b> days saved, from <b>${rpD(L.first)}</b> to <b>${rpD(L.last)}</b>. Newest candle: ${rpT(L.last,'Asia/Kolkata')} India time / ${rpT(L.last,PM_NY)} New York.`:'<b>Your library is empty.</b> Choose how far back to start and press Download.';
+ if(L.running)h+=` <span style="color:#ffb74d">Working: ${esc(L.msg)} (${L.saved} new candles so far)</span>`;else if(L.err)h+=` <span style="color:#ef5350">${esc(L.err)}</span>`;else if(L.msg)h+=` <span class="mu">${esc(L.msg)}</span>`;el.innerHTML=h;$('rp_sy').disabled=!!L.running}
+async function rpSync(days){if(needLogin()){needKey();return}try{const r=await(await fetch('/api/lib_sync',{method:'POST',body:JSON.stringify({days,username:$('u').value.trim(),apiKey:$('k').value.trim()})})).json();if(r.error){const el=$('rp_lib');if(el)el.innerHTML='<span style="color:#ef5350">'+esc(r.error)+'</span>';return}RP.wasRun=1;await rpLibStatus()}catch(e){toast('Could not start the download: '+e.message)}}
+
+/* ----- replay my real trades ----- */
+function rrSrcs(){const o=[];if(typeof trades!='undefined'&&trades.length)o.push(['__cur','Currently open log ('+trades.length+' trades)',trades]);Object.keys(cmp.data||{}).sort().forEach(n=>o.push(['a:'+n,n+' ('+cmp.data[n].length+' trades)',cmp.data[n]]));return o}
+function rrUI(){const el=$('rr_src');if(!el)return;const o=rrSrcs(),v=el.value;el.innerHTML=o.length?o.map(x=>`<option value="${esc(x[0])}">${esc(x[1])}</option>`).join(''):'<option value="">No trades loaded yet</option>';if(o.some(x=>x[0]==v))el.value=v;rrDays()}
+function rrTr(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value);return o?o[2]:[]}
+function rrDays(){const T=rrTr(),m={};T.forEach(t=>{(m[t.day]??=[]).push(t)});const ds=Object.keys(m).sort().reverse(),el=$('rr_day'),v=el.value;el.innerHTML=ds.length?ds.map(d=>{const n=m[d].reduce((a,t)=>a+t.pnl,0);return `<option value="${d}">${dlab(d)}: ${m[d].length} trades, ${rpUsd(n)}</option>`}).join(''):'<option value="">-</option>';if(ds.includes(v))el.value=v;rrList()}
+function rrDayTr(){const d=$('rr_day').value;return rrTr().filter(t=>t.day==d).sort((a,b)=>a.et-b.et)}
+function rrList(){const el=$('rr_list');if(!el)return;const L=rrDayTr();if(!L.length){el.innerHTML='<div class="mu">Load a trade CSV or open a saved log (Saved logs, top right) and your days will appear here.</div>';return}
+ const now=RP.real&&RP.bars.length?rpNow():0,live=RP.real&&L.length&&RP.real.list[0]===L[0];let tot=0;
+ el.innerHTML=`<table class="rt"><tr><th>#</th><th>Entered (New York)</th><th>Side</th><th>Size</th><th>Entry</th><th>Exit</th><th>Status</th><th>P&amp;L</th><th></th></tr>${L.map((t,k)=>{const st=!live?'':now<t.et?'Upcoming':now<t.xt?'Open':'Closed',done=st=='Closed';if(done)tot+=t.pnl;return `<tr><td>${k+1}</td><td>${rpT(t.et,PM_NY,1)}</td><td>${t.long?'Long':'Short'}</td><td>${t.size}</td><td>${pmF(t.ep)}</td><td>${pmF(t.xp)}</td><td>${st||'-'}</td><td class="${done?(t.pnl>=0?'w':'l'):'mu'}">${!live||done?rpUsd(t.pnl):'...'}</td><td><button onclick="rrStartTrade(${k})">Replay this trade</button></td></tr>`}).join('')}</table>${live?`<div class="mu" style="margin-top:6px">Result so far (closed trades only): <b class="${tot>=0?'w':'l'}">${rpUsd(tot)}</b></div>`:''}`}
+function rrLead(first){const v=$('rr_lead').value;if(v=='open'){const o=pmNyAt(new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(first.et*1000)),9,30);return Math.min(o,first.et-30*60)}return first.et-(+v)*60}
+function rrBegin(L,first){RP.real={list:L,k:0,ev:L.flatMap(t=>[{ts:t.et,type:'in',t},{ts:t.xt,type:'out',t}]).sort((a,b)=>a.ts-b.ts||(a.type=='in'?-1:1))};return rpStart(rrLead(first))}
+async function rrStartDay(){const L=rrDayTr();if(!L.length){toast('Choose a day that has trades.');return}await rrBegin(L,L[0]);rrList()}
+async function rrStartTrade(k){const L=rrDayTr();if(!L[k])return;await rrBegin(L,L[k]);rrList()}
+function rrOff(){RP.real=null;rpRealDraw();rrList()}
+function rpRealSync(){const R=RP.real;if(!R)return rpRealDraw();const t=rpNow();R.k=0;while(R.k<R.ev.length&&R.ev[R.k].ts<=t)R.k++;rpRealDraw()}
+function rpRealDraw(){if(!RP.se)return;RP.rl.forEach(l=>{try{RP.se.removePriceLine(l)}catch(e){}});RP.rl=[];const R=RP.real;if(R&&RP.bars.length){const t=rpNow();R.list.filter(x=>x.et<=t&&x.xt>t).forEach(x=>RP.rl.push(RP.se.createPriceLine({price:x.ep,color:'#ffb74d',lineStyle:2,lineWidth:1,title:'Me '+(x.long?'Long ':'Short ')+x.size})))}rpMarkers();rrList()}
+function rpRealChk(){const R=RP.real;if(!R||!RP.bars.length)return;const t=rpNow();let last=null;while(R.k<R.ev.length&&R.ev[R.k].ts<=t){last=R.ev[R.k];R.k++}if(!last)return;rpRealDraw();if(RP.play&&$('rp_rpz')&&$('rp_rpz').checked){const x=last.t;rpPause(last.type=='in'?'You entered '+(x.long?'LONG':'SHORT')+' '+x.size+' at '+pmF(x.ep)+'. Paused.':'You exited at '+pmF(x.xp)+': '+rpUsd(x.pnl)+'. Paused.')}}
+/* ----- page ----- */
+function rpBuild(){RP.built=1;try{RP.tf=localStorage.rpTf&&RP_TF[localStorage.rpTf]?localStorage.rpTf:RP.tf;if(+localStorage.rpSp>0)RP.speed=+localStorage.rpSp;RP.trades=JSON.parse(localStorage.rpTr||'[]')}catch(e){}
+ $('rp').innerHTML=`<div class="dh2"><div><h2 style="margin:0">Replay: practise and backtest on your own candle library</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">Every 1-minute MNQ candle from TopstepX is saved in your own library and keeps growing. Pick a day and a time (New York time), press Play, and the market unfolds candle by candle. Change the timeframe at any moment, and take paper trades to test an idea.</div></div></div>
+ <div class="cd2" style="margin-bottom:12px"><h3>Candle library</h3><div id="rp_lib" class="mu" style="line-height:1.7">Reading...</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px"><label class="mu" style="flex-direction:row;display:flex;align-items:center;gap:6px">Go back as far as <select id="rp_back"><option value="30">1 month</option><option value="90" selected>3 months</option><option value="180">6 months</option><option value="365">1 year</option><option value="730">2 years (as much as TopstepX has)</option></select></label><button id="rp_sy" onclick="rpSync(+$('rp_back').value)">Download / update library</button><span class="mu">Newer candles are added by themselves every 10 minutes while the app is running, and each time you open this tab.</span></div></div>
+ <div class="cd2" style="margin-bottom:12px"><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center"><label class="mu">Day <input type="date" id="rp_d" class="pin" style="width:140px"></label><label class="mu">Time (New York) <input type="time" id="rp_t" class="pin" value="09:30" style="width:100px"></label><button onclick="rpStart()" style="background:#2456c8;border-color:#2456c8">Start here</button><button onclick="rpRandom()">Random day, NY open</button><span id="rp_msg" class="mu"></span></div>
+ <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px"><div id="rp_tf" style="display:flex;gap:6px">${Object.keys(RP_TF).map(k=>`<button data-k="${k}" onclick="rpTf('${k}')">${k}</button>`).join('')}</div><span style="width:10px"></span><button onclick="rpPrev()" title="Left arrow">&larr; Back 1 candle</button><button id="rp_pl" onclick="rpToggle()" style="min-width:76px" title="Space">Play</button><button onclick="rpNext()" title="Right arrow">Next candle &rarr;</button><button onclick="rpOne()" title="Shift + right arrow">+1 minute</button></div>
+ <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:12px" class="mu"><label style="flex-direction:row;display:flex;align-items:center;gap:6px">Speed <select id="rp_sp" onchange="rpSpeedSel(this.value)">${RP_SP.map(x=>`<option value="${x[1]}">${x[0]}</option>`).join('')}<option value="c">Custom</option></select></label><label style="flex-direction:row;display:flex;align-items:center;gap:6px">or one <b id="rp_cl">5m</b> candle every <input id="rp_cs" type="number" min="0.01" step="0.5" class="pin" style="width:70px" onchange="rpCandSec(this.value)"> seconds</label><label style="flex-direction:row;display:flex;align-items:center;gap:6px">Pause automatically after <select id="rp_du">${RP_DUR.map(x=>`<option value="${x[1]}">${x[0]}</option>`).join('')}</select></label><label style="flex-direction:row;display:flex;align-items:center;gap:6px"><input type="checkbox" id="rp_stopT" checked> Pause when my stop or target is hit</label></div>
+ <div class="mu" style="margin-top:8px">Keys: Space play/pause | &rarr; next candle | &larr; back one candle | Shift+&rarr; one minute | B buy | S sell | X close position</div></div>
+ <div class="cd2" style="margin-bottom:12px"><h3>Replay my real trades</h3><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center" class="mu"><label style="flex-direction:row;display:flex;align-items:center;gap:6px">Account / log <select id="rr_src" onchange="rrDays()"></select></label><label style="flex-direction:row;display:flex;align-items:center;gap:6px">Day <select id="rr_day" onchange="rrList()"></select></label><label style="flex-direction:row;display:flex;align-items:center;gap:6px">Start <select id="rr_lead"><option value="15">15 min before my first trade</option><option value="30" selected>30 min before my first trade</option><option value="60">1 hour before my first trade</option><option value="120">2 hours before my first trade</option><option value="open">At the NY open (9:30)</option></select></label><button onclick="rrStartDay()" style="background:#2456c8;border-color:#2456c8">Replay this day</button><label style="flex-direction:row;display:flex;align-items:center;gap:6px"><input type="checkbox" id="rp_rpz" checked> Pause at each of my entries and exits</label><button onclick="rrOff()">Hide my trades</button></div><div class="mu" style="margin-top:6px">Your trades appear on the chart (orange) at the moment you took them, so nothing is shown before it happened. Everything above works the same: timeframes, speed, stepping, and paper trading on top.</div><div id="rr_list" style="margin-top:10px;overflow-x:auto"></div></div>
+ <div id="rp_info" class="strip" style="margin-top:0"></div>
+ <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div id="rp_ch" style="width:100%;height:560px"></div></div>
+ <div class="cd2" style="flex:0 0 270px"><h3>Paper trading</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label class="mu">Contracts<input id="rp_q" type="number" min="1" value="1" class="pin" style="width:100%;box-sizing:border-box"></label><label class="mu">Fee per side $<input id="rp_fee" type="number" min="0" step="0.01" value="0" class="pin" style="width:100%;box-sizing:border-box"></label><label class="mu">Stop (points)<input id="rp_sl" type="number" min="0" step="0.25" placeholder="none" class="pin" style="width:100%;box-sizing:border-box"></label><label class="mu">Target (points)<input id="rp_tp" type="number" min="0" step="0.25" placeholder="none" class="pin" style="width:100%;box-sizing:border-box"></label></div>
+ <div style="display:flex;gap:8px;margin-top:12px"><button onclick="rpOrder('L')" style="flex:1;background:#1d6f63;border-color:#1d6f63">Buy</button><button onclick="rpOrder('S')" style="flex:1;background:#a83a39;border-color:#a83a39">Sell</button><button onclick="rpFlat()" style="flex:1">Close</button></div><div id="rp_pos" style="margin-top:12px;line-height:1.6;font-size:13px"></div><div class="mu" style="margin-top:6px;font-size:11px">MNQ = $2 per point per contract. If a stop and a target are both touched inside one minute, the stop is counted first.</div>
+ <h3 style="margin-top:16px">Results</h3><div id="rp_res" style="line-height:1.7;font-size:13px"></div><button onclick="rpClear()" style="margin-top:10px">Clear results</button></div></div>
+ <div class="cd2" style="margin-top:14px;overflow-x:auto"><h3>Paper trades</h3><div id="rp_tr"></div></div>`;
+ $('rp_du').value='0';rpTfUI();rpSpeedUI();rpInfo();rpTrUI();new ResizeObserver(()=>rpFit()).observe($('right'))}
+function rpFit(){if(curView!='rp'||!RP.ch||!$('rp_ch'))return;const w=$('rp_ch').clientWidth;if(w<300)return;$('rp_ch').style.height=rpH()+'px';RP.ch.resize(w,rpH(),true)}
+async function showReplay(){setView('rp');if(!RP.built)rpBuild();st('');setTimeout(rpFit,30);rrUI();if(!cmp.data)loadAccts().then(rrUI);const L=await rpLibStatus();if(L&&L.first&&!L.running&&Date.now()/1000-(L.scanned||L.last||0)>900&&!needLogin())rpSync(0)}
+window.addEventListener('keydown',e=>{if(curView!='rp'||e.altKey||e.ctrlKey||e.metaKey)return;const tg=e.target.tagName||'';if(['INPUT','TEXTAREA','SELECT'].includes(tg))return;const k=e.key,go=f=>{e.preventDefault();if(tg=='BUTTON')e.target.blur();f()};
+ if(k==' ')go(rpToggle);else if(k=='ArrowRight')go(e.shiftKey?rpOne:rpNext);else if(k=='ArrowLeft')go(rpPrev);else if(k=='b'||k=='B')go(()=>rpOrder('L'));else if(k=='s'||k=='S')go(()=>rpOrder('S'));else if(k=='x'||k=='X')go(rpFlat)});
 </script></body></html>"""
 
 if __name__ == "__main__":
@@ -1839,8 +2140,9 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v40 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v42 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
+    threading.Thread(target=lib_auto, daemon=True).start()
     srv.serve_forever()
