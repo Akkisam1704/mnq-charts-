@@ -686,7 +686,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v49</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v50</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -753,7 +753,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v49</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v50</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -813,10 +813,12 @@ function load(text){const r=csv(text);if(!r.length)throw new Error('This file lo
  tznote='CSV timezone: '+best.tz+(best.n?` (WARNING: ${best.n} trades fall in market-closed hours)`:'')+(r.length-1>best.a.length?` | ${r.length-1-best.a.length} rows skipped (dates or prices could not be read)`:'');return best}
 
 const fmt=s=>new Intl.DateTimeFormat('en-GB',{timeZone:$('disptz').value,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(s*1000));
-const win=t=>(t.xp-t.ep)*(t.long?1:-1)>0;
+const win=t=>net(t)>0;
 const usd=v=>isNaN(v)?'-':(v<0?'-':v>0?'+':'')+'$'+Math.abs(v).toFixed(2);
 const gross=t=>(t.xp-t.ep)*(t.long?1:-1)*2*(+t.size||1);
-const net=t=>isNaN(t.pnl)?gross(t):t.pnl;
+const cost=t=>(isNaN(t.fees)?0:t.fees)+(isNaN(t.comm)?0:t.comm);
+const grs=t=>isNaN(t.pnl)?gross(t):t.pnl;
+const net=t=>grs(t)-cost(t);
 
 const dlab=d=>new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(new Date(d+'T00:00:00Z'));
 function renderList(){const v=view(),dv={};v.forEach(i=>{const t=trades[i];(dv[t.day]??={n:0,s:0});dv[t.day].n++;dv[t.day].s+=net(t)});let last='';
@@ -841,7 +843,7 @@ new ResizeObserver(()=>{if(chart){$('chart').style.height=chartH()+'px';chart.re
 const fmtF=()=>new Intl.DateTimeFormat('en-GB',{timeZone:$('disptz').value,day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 function rows(t,i){const f=x=>fmtF().format(new Date(x*1000)),p=(t.xp-t.ep)*(t.long?1:-1),du=Math.round(t.xt-t.et),n=v=>isNaN(v)?'-':v;
  return [['Trade','#'+(i+1)+' of '+trades.length],['Side',t.long?'LONG':'SHORT'],['Result',win(t)?'WIN':'LOSS'],['Contract',(t.sym||'-')+' x '+(t.size||1)],['Points',(p>0?'+':'')+p.toFixed(2)],['Gross $ (pts x $2)',usd(gross(t))],
- ['Entry',t.ep+' @ '+f(t.et)],['Exit',t.xp+' @ '+f(t.xt)],['Net PnL',usd(net(t))],['Fees / Comm',n(t.fees)+' / '+n(t.comm)],['Duration',Math.floor(du/60)+'m '+du%60+'s'],['Day running',usd(t.run)],['Day end net ('+t.day+')',usd(days[t.day].sum)+' | '+days[t.day].n+' trades'],['Time zone',$('disptz').value]]}
+ ['Entry',t.ep+' @ '+f(t.et)],['Exit',t.xp+' @ '+f(t.xt)],['Gross PnL',usd(grs(t))],['Fees / Comm',n(t.fees)+' / '+n(t.comm)],['Net PnL',usd(net(t))],['Duration',Math.floor(du/60)+'m '+du%60+'s'],['Day running',usd(t.run)],['Day end net ('+t.day+')',usd(days[t.day].sum)+' | '+days[t.day].n+' trades'],['Time zone',$('disptz').value]]}
 function draw(t,d){const c=agg(d.bars,TFS[tf]);
  if(t.et<c[0].u||t.xt>c[c.length-1].u+TFS[tf]*60)throw new Error('Trade time ('+fmt(t.et)+' '+$('disptz').value+') is outside the data returned - the CSV timezone may be wrong. '+tznote);
  if(chart)chart.remove();
@@ -2143,10 +2145,10 @@ function rpLines(){const p=RP.pos;for(const P of rpAct()){if(!P.se)continue;P.pl
 function rpMkFor(m){const B=RP.bars,ms=[],o=RP.mo;if(!B.length||!o.tr)return ms;const a=B[0].time,z=B[B.length-1].time+60,num=v=>o.num?(v>=0?'+':'')+Math.round(v):'';
  RP.trades.filter(t=>t.t0>=a&&t.t1<=z).forEach(t=>{const L=t.side=='L';ms.push({time:rpZ(rpU(t.t0,m)),position:L?'belowBar':'aboveBar',color:'#4c8dff',shape:L?'arrowUp':'arrowDown',text:''});ms.push({time:rpZ(rpU(t.t1,m)),position:L?'aboveBar':'belowBar',color:t.usd>=0?'#26a69a':'#ef5350',shape:'circle',text:num(t.usd)})});
  const p=RP.pos;if(p&&p.t0>=a){const L=p.side=='L';ms.push({time:rpZ(rpU(p.t0,m)),position:L?'belowBar':'aboveBar',color:'#4c8dff',shape:L?'arrowUp':'arrowDown',text:''})}
- const Rl=RP.real;if(Rl)Rl.ev.slice(0,Rl.k).forEach(e=>{const t=e.t,L=t.long;if(t.et<a)return;if(e.type=='in')ms.push({time:rpZ(rpU(t.et,m)),position:L?'belowBar':'aboveBar',color:'#ffb74d',shape:L?'arrowUp':'arrowDown',text:''});else ms.push({time:rpZ(rpU(t.xt,m)),position:L?'aboveBar':'belowBar',color:t.pnl>=0?'#26a69a':'#ef5350',shape:'square',text:num(t.pnl)})});
+ const Rl=RP.real;if(Rl)Rl.ev.slice(0,Rl.k).forEach(e=>{const t=e.t,L=t.long;if(t.et<a)return;if(e.type=='in')ms.push({time:rpZ(rpU(t.et,m)),position:L?'belowBar':'aboveBar',color:'#ffb74d',shape:L?'arrowUp':'arrowDown',text:''});else ms.push({time:rpZ(rpU(t.xt,m)),position:L?'aboveBar':'belowBar',color:net(t)>=0?'#26a69a':'#ef5350',shape:'square',text:num(net(t))})});
  ms.sort((x,y)=>x.time-y.time);return ms}
 function rpTLines(P){(P.tl||[]).forEach(l=>{try{P.ch.removeSeries(l)}catch(e){}});P.tl=[];const B=RP.bars;if(!B.length||!P.ch||!RP.mo.ln)return;const m=rpM(P),a=B[0].time,z=B[B.length-1].time+60,out=[];
- RP.trades.filter(t=>t.t0>=a&&t.t1<=z).forEach(t=>out.push([t.t0,t.t1,t.entry,t.exit,t.usd>=0,0]));const R=RP.real;if(R)R.ev.slice(0,R.k).forEach(e=>{const t=e.t;if(e.type=='out'&&t.et>=a)out.push([t.et,t.xt,t.ep,t.xp,t.pnl>=0,1])});
+ RP.trades.filter(t=>t.t0>=a&&t.t1<=z).forEach(t=>out.push([t.t0,t.t1,t.entry,t.exit,t.usd>=0,0]));const R=RP.real;if(R)R.ev.slice(0,R.k).forEach(e=>{const t=e.t;if(e.type=='out'&&t.et>=a)out.push([t.et,t.xt,t.ep,t.xp,net(t)>=0,1])});
  out.forEach(o=>{const u0=rpZ(rpU(o[0],m)),u1=rpZ(rpU(o[1],m));if(u1<=u0)return;try{const ls=P.ch.addLineSeries({color:o[4]?'#26a69a':'#ef5350',lineWidth:o[5]?2:1,lineStyle:o[5]?0:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false});ls.setData([{time:u0,value:o[2]},{time:u1,value:o[3]}]);P.tl.push(ls)}catch(e){}})}
 function rpMarkers(){for(const P of rpAct()){if(!P.se)continue;try{P.se.setMarkers(rpMkFor(rpM(P)))}catch(e){}try{rpTLines(P)}catch(e){}}}
 function rpTrUI(){const T=RP.trades,w=T.filter(t=>t.usd>0),l=T.filter(t=>t.usd<=0),net=T.reduce((a,t)=>a+t.usd,0),gw=w.reduce((a,t)=>a+t.usd,0),gl=-l.reduce((a,t)=>a+t.usd,0);
@@ -2194,11 +2196,11 @@ async function rpSync(days){if(needLogin()){needKey();return}try{const r=await(a
 function rrSrcs(){const o=[];if(typeof trades!='undefined'&&trades.length)o.push(['__cur','Currently open log ('+trades.length+' trades)',trades]);Object.keys(cmp.data||{}).sort().forEach(n=>o.push(['a:'+n,n+' ('+cmp.data[n].length+' trades)',cmp.data[n]]));return o}
 function rrUI(){const el=$('rr_src');if(!el)return;const o=rrSrcs(),v=el.value;el.innerHTML=o.length?o.map(x=>`<option value="${esc(x[0])}">${esc(x[1])}</option>`).join(''):'<option value="">No trades loaded yet</option>';if(o.some(x=>x[0]==v))el.value=v;rrDays()}
 function rrTr(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value);return o?o[2]:[]}
-function rrDays(){const T=rrTr(),m={};T.forEach(t=>{(m[t.day]??=[]).push(t)});const ds=Object.keys(m).sort().reverse(),el=$('rr_day'),v=el.value;el.innerHTML=ds.length?ds.map(d=>{const n=m[d].reduce((a,t)=>a+t.pnl,0);return `<option value="${d}">${dlab(d)}: ${m[d].length} trades, ${rpUsd(n)}</option>`}).join(''):'<option value="">-</option>';if(ds.includes(v))el.value=v;rrList()}
+function rrDays(){const T=rrTr(),m={};T.forEach(t=>{(m[t.day]??=[]).push(t)});const ds=Object.keys(m).sort().reverse(),el=$('rr_day'),v=el.value;el.innerHTML=ds.length?ds.map(d=>{const n=m[d].reduce((a,t)=>a+net(t),0);return `<option value="${d}">${dlab(d)}: ${m[d].length} trades, ${rpUsd(n)}</option>`}).join(''):'<option value="">-</option>';if(ds.includes(v))el.value=v;rrList()}
 function rrDayTr(){const d=$('rr_day').value;return rrTr().filter(t=>t.day==d).sort((a,b)=>a.et-b.et)}
 function rrList(){const el=$('rr_list');if(!el)return;const L=rrDayTr();if(!L.length){el.innerHTML='<div class="mu">Load a trade CSV or open a saved log (Saved logs, top right) and your days will appear here.</div>';return}
  const now=RP.real&&RP.bars.length?rpNow():0,live=RP.real&&L.length&&RP.real.list[0]===L[0];let tot=0;
- el.innerHTML=`<table class="rt"><tr><th>#</th><th>Time (NY)</th><th>Side</th><th>Entry</th><th>Exit</th><th>Result</th><th></th></tr>${L.map((t,k)=>{const st=!live?'':now<t.et?'Upcoming':now<t.xt?'Open':'Closed',done=st=='Closed';if(done)tot+=t.pnl;return `<tr><td>${k+1}</td><td>${rpT(t.et,PM_NY)}</td><td>${t.long?'L':'S'} ${t.size}</td><td>${pmF(t.ep)}</td><td>${pmF(t.xp)}</td><td class="${done?(t.pnl>=0?'w':'l'):'mu'}" title="${st}">${!live?rpUsd(t.pnl):done?rpUsd(t.pnl):st=='Open'?'Open':'...'}</td><td><button onclick="rrStartTrade(${k})" title="Replay this trade">&#9654;</button></td></tr>`}).join('')}</table>${live?`<div class="mu" style="margin-top:6px">Result so far (closed trades only): <b class="${tot>=0?'w':'l'}">${rpUsd(tot)}</b></div>`:''}`}
+ el.innerHTML=`<table class="rt"><tr><th>#</th><th>Time (NY)</th><th>Side</th><th>Entry</th><th>Exit</th><th>Result</th><th></th></tr>${L.map((t,k)=>{const st=!live?'':now<t.et?'Upcoming':now<t.xt?'Open':'Closed',done=st=='Closed';if(done)tot+=net(t);return `<tr><td>${k+1}</td><td>${rpT(t.et,PM_NY)}</td><td>${t.long?'L':'S'} ${t.size}</td><td>${pmF(t.ep)}</td><td>${pmF(t.xp)}</td><td class="${done?(net(t)>=0?'w':'l'):'mu'}" title="${st}">${!live?rpUsd(net(t)):done?rpUsd(net(t)):st=='Open'?'Open':'...'}</td><td><button onclick="rrStartTrade(${k})" title="Replay this trade">&#9654;</button></td></tr>`}).join('')}</table>${live?`<div class="mu" style="margin-top:6px">Result so far (closed trades only): <b class="${tot>=0?'w':'l'}">${rpUsd(tot)}</b></div>`:''}`}
 function rrLead(first){const v=$('rr_lead').value;if(v=='open'){const o=pmNyAt(new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(first.et*1000)),9,30);return Math.min(o,first.et-30*60)}return first.et-(+v)*60}
 function rrBegin(L,first){RP.real={list:L,k:0,ev:L.flatMap(t=>[{ts:t.et,type:'in',t},{ts:t.xt,type:'out',t}]).sort((a,b)=>a.ts-b.ts||(a.type=='in'?-1:1))};return rpStart(rrLead(first))}
 async function rrStartDay(){const L=rrDayTr();if(!L.length){toast('Choose a day that has trades.');return}await rrBegin(L,L[0]);rrList()}
@@ -2206,7 +2208,7 @@ async function rrStartTrade(k){const L=rrDayTr();if(!L[k])return;await rrBegin(L
 function rrOff(){RP.real=null;rpRealDraw();rrList()}
 function rpRealSync(){const R=RP.real;if(!R)return rpRealDraw();const t=rpNow();R.k=0;while(R.k<R.ev.length&&R.ev[R.k].ts<=t)R.k++;rpRealDraw()}
 function rpRealDraw(){const R=RP.real;for(const P of rpAct()){if(!P.se)continue;P.rl.forEach(l=>{try{P.se.removePriceLine(l)}catch(e){}});P.rl=[];if(R&&RP.bars.length){const t=rpNow();R.list.filter(x=>x.et<=t&&x.xt>t).forEach(x=>P.rl.push(P.se.createPriceLine({price:x.ep,color:'#ffb74d',lineStyle:2,lineWidth:1,title:'Me '+(x.long?'Long ':'Short ')+x.size})))}}rpMarkers();rrList()}
-function rpRealChk(){const R=RP.real;if(!R||!RP.bars.length)return;const t=rpNow();let last=null;while(R.k<R.ev.length&&R.ev[R.k].ts<=t){last=R.ev[R.k];R.k++}if(!last)return;rpRealDraw();if(RP.play&&$('rp_rpz')&&$('rp_rpz').checked){const x=last.t;rpPause(last.type=='in'?'You entered '+(x.long?'LONG':'SHORT')+' '+x.size+' at '+pmF(x.ep)+'. Paused.':'You exited at '+pmF(x.xp)+': '+rpUsd(x.pnl)+'. Paused.')}}
+function rpRealChk(){const R=RP.real;if(!R||!RP.bars.length)return;const t=rpNow();let last=null;while(R.k<R.ev.length&&R.ev[R.k].ts<=t){last=R.ev[R.k];R.k++}if(!last)return;rpRealDraw();if(RP.play&&$('rp_rpz')&&$('rp_rpz').checked){const x=last.t;rpPause(last.type=='in'?'You entered '+(x.long?'LONG':'SHORT')+' '+x.size+' at '+pmF(x.ep)+'. Paused.':'You exited at '+pmF(x.xp)+': '+rpUsd(net(x))+'. Paused.')}}
 
 function rpDockUI(){const d=$('rp_dock'),k=$('rp_dk');if(!d)return;d.style.display=RP.dock?'flex':'none';k.style.display=RP.dock?'none':'block';d.style.maxHeight=Math.max(rpH(),460)+'px';const c=d.previousElementSibling;if(c)c.style.flex=RP.dock?'1 1 640px':'1 1 100%'}
 function rpDock(on){RP.dock=on===undefined?!RP.dock:!!on;try{localStorage.rpDock=RP.dock?'1':'0'}catch(e){}rpDockUI();setTimeout(rpFit,40)}
@@ -2227,8 +2229,8 @@ function rpPnl(){const el=$('rp_pt');if(!el)return;const R=RP.real,B=RP.bars;let
  const sum=a=>a.reduce((x,y)=>x+y,0),f=v=>`<b class="${v>=0?'w':'l'}">${v>0?'+':''}${rpUsd(v)}</b>`,blk=(t,tot,n,of,open)=>`<div><div class="mu">${t}</div><div style="font-size:20px;line-height:1.3">${f(tot)}</div><div class="mu">${n}${of?' of '+of:''} closed | open ${f(open)}</div></div>`;
  if(!R&&!pl.length&&!RP.pos){el.innerHTML='<span class="mu">Cumulative profit and loss appears here when you replay your real trades or take paper trades.</span>';C.real.setData([]);C.paper.setData([]);return}
  const now=rpNow(),t0=RP.t0||now,series=(items,open)=>{const mp=new Map();let c=0;mp.set(rpZ(Math.floor(t0/60)*60),0);items.forEach(([t,v])=>{c+=v;mp.set(rpZ(Math.floor(t/60)*60),c)});mp.set(rpZ(Math.floor(now/60)*60),c+open);return [...mp.entries()].sort((a,b)=>a[0]-b[0]).map(([time,value])=>({time,value:Math.round(value*100)/100}))};
- el.innerHTML=(R?blk('My real trades (so far)',sum(rc.map(t=>t.pnl)),rc.length,R.list.length,ru):'')+(pl.length||RP.pos?blk('Paper trades (this replay)',sum(pl.map(t=>t.usd)),pl.length,0,pu):'');
- C.real.setData(R?series(rc.map(t=>[t.xt,t.pnl]),ru):[]);C.paper.setData(pl.length||RP.pos?series(pl.map(t=>[t.t1,t.usd]),pu):[]);C.ch.timeScale().fitContent()}
+ el.innerHTML=(R?blk('My real trades (so far)',sum(rc.map(t=>net(t))),rc.length,R.list.length,ru):'')+(pl.length||RP.pos?blk('Paper trades (this replay)',sum(pl.map(t=>t.usd)),pl.length,0,pu):'');
+ C.real.setData(R?series(rc.map(t=>[t.xt,net(t)]),ru):[]);C.paper.setData(pl.length||RP.pos?series(pl.map(t=>[t.t1,t.usd]),pu):[]);C.ch.timeScale().fitContent()}
 /* ----- page ----- */
 function rpBuild(){RP.built=1;try{if(localStorage.rpTf&&RP_TF[localStorage.rpTf])RP.P[0].tf=localStorage.rpTf;const t4=JSON.parse(localStorage.rpTf4||'null');if(t4&&t4.length==4&&t4.every(k=>RP_TF[k]))t4.forEach((k,i)=>RP.P[i].tf=k);RP.lay=localStorage.rpLy=='4'?4:1;if(+localStorage.rpSp>0)RP.speed=+localStorage.rpSp;RP.trades=JSON.parse(localStorage.rpTr||'[]')}catch(e){}
  $('rp').innerHTML=`<div class="dh2"><div><h2 style="margin:0;font-size:20px">Replay: practise and backtest on your own candle library</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">Every 1-minute MNQ candle from TopstepX is saved in your own library and keeps growing. Pick a day and a time (New York time), press Play, and the market unfolds candle by candle. Change the timeframe at any moment, and take paper trades to test an idea.</div></div></div>
@@ -2270,7 +2272,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v49 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v50 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
