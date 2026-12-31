@@ -81,7 +81,7 @@ def kv_keys(prefix):
 
 BASE = os.environ.get("TOPSTEPX_BASE", "https://api.topstepx.com")
 S = requests.Session()
-AUTH, CONTRACTS = {}, []
+AUTH, CONTRACTS = {}, {}
 
 
 def login(u, k):
@@ -114,40 +114,74 @@ def api(path, tok, body):
     return r.json()
 
 
-def candidates(tok, symbol, when):
+INSTR = {
+    "MNQ": {"name": "Micro E-mini Nasdaq-100", "pv": 2.0, "tick": 0.25, "months": "HMUZ", "roll": "same"},
+    "MES": {"name": "Micro E-mini S&P 500", "pv": 5.0, "tick": 0.25, "months": "HMUZ", "roll": "same"},
+    "MGC": {"name": "Micro Gold", "pv": 10.0, "tick": 0.1, "months": "GJMQVZ", "roll": "next"},
+}
+MCODE = {"F": 1, "G": 2, "H": 3, "J": 4, "K": 5, "M": 6, "N": 7, "Q": 8, "U": 9, "V": 10, "X": 11, "Z": 12}
+
+
+def inst_root(symbol, default="MNQ"):
+    """MNQ / MES / MGC from a contract name such as MESZ6; otherwise the default."""
+    m = re.match(r"^([A-Z]{2,3})([FGHJKMNQUVXZ])(\d{1,2})$", (symbol or "").upper().strip())
+    if m and m.group(1) in INSTR:
+        return m.group(1)
+    return default if default in INSTR else "MNQ"
+
+
+def front_month(root, when):
+    """(letter, year) of the contract that is normally the busy one on that date."""
+    ins = INSTR[root]
+    ms = sorted(MCODE[c] for c in ins["months"])
+    inv = {v: k for k, v in MCODE.items()}
+    for k in range(0, 40):
+        mm = (when.month - 1 + k) % 12 + 1
+        yy = when.year + (when.month - 1 + k) // 12
+        if mm not in ms:
+            continue
+        if ins["roll"] == "next":
+            if (yy, mm) <= (when.year, when.month):
+                continue
+        elif yy == when.year and mm == when.month and when.day > 14:
+            continue
+        return inv[mm], yy
+    return "Z", when.year
+
+
+def candidates(tok, symbol, when, root=None):
     """Contract ids to try, best guess first. Expired contracts are not in the
     search list, so also build their ids directly (CON.F.US.MNQ.U26)."""
-    global CONTRACTS
-    if not CONTRACTS:
-        d = api("/api/Contract/search", tok, {"live": False, "searchText": "MNQ"})
-        CONTRACTS = [c for c in d.get("contracts", []) if c.get("symbolId") == "F.US.MNQ"]
-        CONTRACTS.sort(key=lambda c: not c.get("activeContract"))
+    root = inst_root(symbol, root or "MNQ")
+    if not CONTRACTS.get(root):
+        d = api("/api/Contract/search", tok, {"live": False, "searchText": root})
+        lst = [c for c in d.get("contracts", []) if c.get("symbolId") == "F.US." + root]
+        lst.sort(key=lambda c: not c.get("activeContract"))
+        CONTRACTS[root] = lst
     out = []
+
     def add(cid, name):
         if cid and cid not in [x[0] for x in out]:
             out.append((cid, name))
-    m = re.search(r"([HMUZ])(\d{1,2})$", (symbol or "").upper())
-    if m:
+    m = re.search(r"([FGHJKMNQUVXZ])(\d{1,2})$", (symbol or "").upper())
+    if m and inst_root(symbol, "") == root:
         yy = m.group(2) if len(m.group(2)) == 2 else str(when.year)[2:3] + m.group(2)
-        add(f"CON.F.US.MNQ.{m.group(1)}{yy}", "MNQ" + m.group(1) + m.group(2))
-    mo, y = ((when.month - 1) // 3 + 1) * 3, when.year
-    if when.month == mo and when.day > 14:
-        mo += 3
-    if mo > 12:
-        mo, y = 3, y + 1
-    code = "HMUZ"[mo // 3 - 1]
-    add(f"CON.F.US.MNQ.{code}{str(y)[2:]}", f"MNQ{code}{str(y)[-1]}")
-    for c in CONTRACTS:
+        add(f"CON.F.US.{root}.{m.group(1)}{yy}", root + m.group(1) + m.group(2))
+    code, y = front_month(root, when)
+    add(f"CON.F.US.{root}.{code}{str(y)[2:]}", f"{root}{code}{str(y)[-1]}")
+    for c in CONTRACTS[root]:
         add(c.get("id"), c.get("name"))
     return out
 
 
-LIVE = {"cid": None, "name": None, "t": 0}
+LIVE = {}
 
 
-def live_bars(tok, minutes):
+def live_bars(tok, minutes, root="MNQ"):
     """The last few minutes of 1-minute candles INCLUDING the candle that is still forming. The contract is remembered
     for 10 minutes, so a normal poll is a single call to TopstepX."""
+    root = root if root in INSTR else "MNQ"
+    L = LIVE.setdefault(root, {"cid": None, "name": None, "t": 0})
     now = datetime.now(timezone.utc)
     st, en = now - timedelta(minutes=minutes), now + timedelta(minutes=1)
 
@@ -155,12 +189,12 @@ def live_bars(tok, minutes):
         return api("/api/History/retrieveBars", tok, {
             "contractId": cid, "live": False, "startTime": st.isoformat(), "endTime": en.isoformat(),
             "unit": 2, "unitNumber": 1, "limit": 2000, "includePartialBar": True})
-    if LIVE["cid"] and time.time() - LIVE["t"] < 600:
-        d = get(LIVE["cid"])
+    if L["cid"] and time.time() - L["t"] < 600:
+        d = get(L["cid"])
         if d.get("bars"):
-            return LIVE["name"], d
+            return L["name"], d
     best = None
-    for cid, cname in candidates(tok, "", now)[:3]:
+    for cid, cname in candidates(tok, "", now, root)[:3]:
         dd = get(cid)
         bb = dd.get("bars") or []
         if bb:
@@ -168,8 +202,8 @@ def live_bars(tok, minutes):
             if not best or last > best[0]:
                 best = (last, dd, cid, cname or cid)
     if not best:
-        return LIVE["name"] or "MNQ", {"bars": []}
-    LIVE.update(cid=best[2], name=best[3], t=time.time())
+        return L["name"] or root, {"bars": []}
+    L.update(cid=best[2], name=best[3], t=time.time())
     return best[3], best[1]
 
 
@@ -372,51 +406,71 @@ def open_dir(b):
     return {"ok": True}
 
 
-# ---------- candle library: 1-minute MNQ candles kept in our own storage, used by the Replay / backtest tab ----------
+# ---------- candle library: 1-minute candles per instrument (MNQ, MES, MGC) kept in our own storage, used by Replay ----------
 CANDLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "candles")
-LIB = {"running": False, "msg": "", "err": "", "t0": 0, "saved": 0}
+LIB = {"running": False, "msg": "", "err": "", "t0": 0, "saved": 0, "root": "MNQ"}
 LIB_LOCK = threading.Lock()
 
 
-def lib_day_get(d):
+def _root(r):
+    return r if r in INSTR else "MNQ"
+
+
+def lib_mk(root):  # MNQ keeps the original keys, so nothing already saved has to move
+    return "cxmeta" if root == "MNQ" else "cxmeta:" + root
+
+
+def lib_dk(d, root):
+    return "cx:" + d if root == "MNQ" else "cx:" + root + ":" + d
+
+
+def lib_dir(root):
+    return CANDLES if root == "MNQ" else os.path.join(CANDLES, root)
+
+
+def lib_day_get(d, root="MNQ"):
     if DB_URL:
-        return kv_get("cx:" + d) or []
+        return kv_get(lib_dk(d, root)) or []
     try:
-        return json.load(open(os.path.join(CANDLES, d + ".json"), encoding="utf-8"))
+        return json.load(open(os.path.join(lib_dir(root), d + ".json"), encoding="utf-8"))
     except Exception:
         return []
 
 
-def lib_day_put(d, rows):
+def lib_day_put(d, rows, root="MNQ"):
     if DB_URL:
-        kv_set("cx:" + d, rows)
+        kv_set(lib_dk(d, root), rows)
         return
-    os.makedirs(CANDLES, exist_ok=True)
-    json.dump(rows, open(os.path.join(CANDLES, d + ".json"), "w", encoding="utf-8"), separators=(",", ":"))
+    os.makedirs(lib_dir(root), exist_ok=True)
+    json.dump(rows, open(os.path.join(lib_dir(root), d + ".json"), "w", encoding="utf-8"), separators=(",", ":"))
 
 
-def lib_days():
+def lib_days(root="MNQ"):
     if DB_URL:
-        return [k[3:] for k in kv_keys("cx:")]
-    return sorted(f[:-5] for f in os.listdir(CANDLES) if f.endswith(".json")) if os.path.isdir(CANDLES) else []
+        if root == "MNQ":
+            return sorted(k[3:] for k in kv_keys("cx:") if re.fullmatch(r"cx:\d{4}-\d\d-\d\d", k))
+        p = "cx:" + root + ":"
+        return sorted(k[len(p):] for k in kv_keys(p))
+    p = lib_dir(root)
+    return sorted(f[:-5] for f in os.listdir(p) if f.endswith(".json")) if os.path.isdir(p) else []
 
 
-def lib_store(bars):
+def lib_store(bars, root="MNQ"):
     """bars: TopstepX bar dicts. Merged into the per-day lists by candle time (no duplicates). Returns number of new candles."""
     by, new = {}, 0
     for x in bars:
         t = int(datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp())
         by.setdefault(datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d"), {})[t] = [t, x["o"], x["h"], x["l"], x["c"], x.get("v") or 0]
-    meta = kv_get("cxmeta") or {}
+    meta = kv_get(lib_mk(root)) or {}
     for d, rows in by.items():
-        old = {r[0]: r for r in lib_day_get(d)}
+        old = {r[0]: r for r in lib_day_get(d, root)}
         new += len([t for t in rows if t not in old])
         old.update(rows)
-        lib_day_put(d, [old[t] for t in sorted(old)])
+        lib_day_put(d, [old[t] for t in sorted(old)], root)
         lo, hi = min(rows), max(rows)
         meta["first"] = min(meta.get("first") or lo, lo)
         meta["last"] = max(meta.get("last") or hi, hi)
-    kv_set("cxmeta", meta)
+    kv_set(lib_mk(root), meta)
     return new
 
 
@@ -430,12 +484,12 @@ def lib_call(path, tok, body):
             time.sleep(4 * (k + 1))  # TopstepX limits how fast history can be asked for; wait and retry
 
 
-def lib_fetch(tok, a, b):
+def lib_fetch(tok, a, b, root="MNQ"):
     """1-minute bars between unix times a and b, from the contract that was the busy front month at that time."""
     mid = datetime.fromtimestamp((a + b) // 2, timezone.utc)
     ids = []
     for dd in (0, -12, 12):
-        c = candidates(tok, "", mid + timedelta(days=dd))[0]
+        c = candidates(tok, "", mid + timedelta(days=dd), root)[0]
         if c[0] not in [x[0] for x in ids]:
             ids.append(c)
     spans = [(a, b)]
@@ -459,9 +513,11 @@ def lib_fetch(tok, a, b):
     return out
 
 
-def lib_sync(user, key, days):
+def lib_sync(user, key, days, root="MNQ"):
     tok = login(user, key)
-    meta = kv_get("cxmeta") or {}
+    mk = lib_mk(root)
+    pre = "" if root == "MNQ" else root + ": "
+    meta = kv_get(mk) or {}
     now = int(time.time())
     W = 7 * 86400
     if not meta.get("first") and not days:
@@ -472,12 +528,12 @@ def lib_sync(user, key, days):
         a = (meta.get("scanned") or meta["last"]) - 3600
         while a < now:
             b = min(a + W, now)
-            LIB["msg"] = "Catching up: " + datetime.fromtimestamp(a, timezone.utc).strftime("%d %b %Y")
-            saved += lib_store(lib_fetch(tok, a, b))
+            LIB["msg"] = pre + "Catching up: " + datetime.fromtimestamp(a, timezone.utc).strftime("%d %b %Y")
+            saved += lib_store(lib_fetch(tok, a, b, root), root)
             LIB["saved"] = saved
-            meta = kv_get("cxmeta") or {}
+            meta = kv_get(mk) or {}
             meta["scanned"] = b
-            kv_set("cxmeta", meta)
+            kv_set(mk, meta)
             a = b
     # 2) go back in time (newest first) until the wanted start, or until TopstepX has nothing older
     if days:
@@ -486,28 +542,29 @@ def lib_sync(user, key, days):
         empty = 0
         while edge > floor and empty < 3:
             a = max(edge - W, floor)
-            LIB["msg"] = "Downloading older candles: " + datetime.fromtimestamp(a, timezone.utc).strftime("%d %b %Y")
-            n = lib_store(lib_fetch(tok, a, edge))
+            LIB["msg"] = pre + "Downloading older candles: " + datetime.fromtimestamp(a, timezone.utc).strftime("%d %b %Y")
+            n = lib_store(lib_fetch(tok, a, edge, root), root)
             saved += n
             LIB["saved"] = saved
             empty = 0 if n else empty + 1
             edge = a
-            meta = kv_get("cxmeta") or {}
+            meta = kv_get(mk) or {}
             if not meta.get("scanned"):
                 meta["scanned"] = now
-                kv_set("cxmeta", meta)
-    LIB["msg"] = f"Done. {saved} new candles saved."
+                kv_set(mk, meta)
+    LIB["msg"] = pre + f"Done. {saved} new candles saved."
 
 
-def lib_start(user, key, days):
+def lib_start(user, key, days, root="MNQ"):
+    root = _root(root)
     with LIB_LOCK:
         if LIB["running"]:
             return False
-        LIB.update(running=True, msg="Starting...", err="", t0=time.time(), saved=0)
+        LIB.update(running=True, msg="Starting...", err="", t0=time.time(), saved=0, root=root)
 
     def run():
         try:
-            lib_sync(user, key, days)
+            lib_sync(user, key, days, root)
         except Exception as e:
             LIB["err"] = str(e)
         finally:
@@ -517,38 +574,47 @@ def lib_start(user, key, days):
 
 
 def lib_auto():
-    """Keeps the library growing by itself every 10 minutes while the app is running (needs the TopstepX login saved on the server)."""
+    """Keeps every library that has been started growing by itself every 10 minutes while the app is running (needs the
+    TopstepX login saved on the server)."""
     time.sleep(30)
     while True:
         u, k = os.environ.get("TOPSTEPX_USERNAME"), os.environ.get("TOPSTEPX_API_KEY")
-        try:
-            if u and k and (kv_get("cxmeta") or {}).get("first"):
-                lib_start(u, k, 0)
-        except Exception:
-            pass
+        for root in INSTR:
+            try:
+                if u and k and (kv_get(lib_mk(root)) or {}).get("first"):
+                    while not lib_start(u, k, 0, root):
+                        time.sleep(15)
+                    time.sleep(5)
+                    while LIB["running"]:
+                        time.sleep(5)
+            except Exception:
+                pass
         time.sleep(600)
 
 
 def lib_api(path, b):
+    root = _root(b.get("inst"))
     if path == "/api/lib_status":
-        meta = kv_get("cxmeta") or {}
-        return {"running": LIB["running"], "msg": LIB["msg"], "err": LIB["err"], "saved": LIB["saved"],
-                "first": meta.get("first"), "last": meta.get("last"), "scanned": meta.get("scanned"), "list": lib_days()}
+        meta = kv_get(lib_mk(root)) or {}
+        return {"running": LIB["running"], "busy_root": LIB["root"] if LIB["running"] else None, "msg": LIB["msg"], "err": LIB["err"], "saved": LIB["saved"],
+                "first": meta.get("first"), "last": meta.get("last"), "scanned": meta.get("scanned"), "list": lib_days(root), "inst": root}
     if path == "/api/lib_sync":
         u = os.environ.get("TOPSTEPX_USERNAME") or b.get("username", "")
         k = os.environ.get("TOPSTEPX_API_KEY") or b.get("apiKey", "")
         if not u or not k:
             raise Exception("Enter your TopstepX username and API key in Settings first.")
         login(u, k)  # fail now (with a clear message) if the login is wrong
-        return {"started": lib_start(u, k, max(0, min(int(b.get("days") or 0), 800)))}
+        return {"started": lib_start(u, k, max(0, min(int(b.get("days") or 0), 800)), root)}
     if path == "/api/lib_get":
         a, e = int(b["start"]), int(b["end"])
         e = min(e, a + 12 * 86400)
         out, d = [], datetime.fromtimestamp(a, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         while d.timestamp() <= e:
-            out += [r for r in lib_day_get(d.strftime("%Y-%m-%d")) if a <= r[0] <= e]
+            out += [r for r in lib_day_get(d.strftime("%Y-%m-%d"), root) if a <= r[0] <= e]
             d += timedelta(days=1)
         return {"b": out}
+    if path == "/api/lib_inst":
+        return {"inst": {r: {"pv": v["pv"], "tick": v["tick"], "name": v["name"]} for r, v in INSTR.items()}}
     raise Exception("unknown " + path)
 
 
@@ -626,7 +692,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(open_dir(b)).encode(), "application/json")
             tok = login(os.environ.get("TOPSTEPX_USERNAME") or b.get("username", ""), os.environ.get("TOPSTEPX_API_KEY") or b.get("apiKey", ""))
             if self.path == "/api/live":
-                nm, d = live_bars(tok, max(5, min(int(b.get("minutes") or 30), 240)))
+                nm, d = live_bars(tok, max(5, min(int(b.get("minutes") or 30), 240)), _root(b.get("instrument")))
                 bars = [{"time": int(datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp()),
                          "open": x["o"], "high": x["h"], "low": x["l"], "close": x["c"], "volume": x.get("v") or 0}
                         for x in (d.get("bars") or [])]
@@ -644,7 +710,7 @@ class H(BaseHTTPRequestHandler):
                     "endTime": en.isoformat(), "unit": 2, "unitNumber": 1,
                     "limit": 20000, "includePartialBar": False})
 
-            cands = candidates(tok, sym, when)
+            cands = candidates(tok, sym, when, _root(b.get("instrument")))
             c = None
             if sym:
                 for cid, cname in cands:
@@ -686,7 +752,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v52</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v54</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -750,10 +816,10 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <header id="top">
 <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="#2b2f4a"/><path d="M7 17l4-5 3 3 5-7" fill="none" stroke="#8f86ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>MNQ Journal</b></div>
 <nav id="nav"><button data-v="dash" onclick="showDash()">Dashboard</button><button data-v="daily" onclick="showJournal()">Daily log</button><button data-v="accts" onclick="showAccts()">Accounts</button><button data-v="trades" onclick="showTrades()">Trades &amp; chart</button><button data-v="summary" onclick="showSummary()">Summary</button><button data-v="pat" onclick="showPatterns()">Patterns</button><button data-v="hab" onclick="showHabits()">Habits</button><button data-v="plan" onclick="showPlan()">Plan</button><button data-v="rp" onclick="showReplay()">Replay</button></nav>
-<div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
+<div class="topr"><select id="instsel" onchange="setInstSel(this.value)" title="Show the trades of one instrument only"><option value="all">All instruments</option><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v52</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v54</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -808,14 +874,22 @@ function load(text){const r=csv(text);if(!r.length)throw new Error('This file lo
  let best={tz:$('logtz').value,n:1e9,a:[]};
  for(const tz of [$('logtz').value,'Asia/Kolkata','America/New_York','America/Chicago','UTC']){
   const a=mk(tz).filter(t=>![t.et,t.xt,t.ep,t.xp].some(isNaN)),n=a.filter(t=>closedET(t.et)).length;if(n<best.n)best={tz,n,a}}
- $('logtz').value=best.tz;trades=best.a.sort((a,b)=>a.et-b.et);cache={};days={};
+ $('logtz').value=best.tz;trades=best.a.filter(instOK).sort((a,b)=>a.et-b.et);cache={};days={};
  for(const t of trades){t.day=t.day||dayKey(t.et);const D=days[t.day]??={n:0,sum:0};D.n++;D.sum+=net(t);t.run=D.sum}
- tznote='CSV timezone: '+best.tz+(best.n?` (WARNING: ${best.n} trades fall in market-closed hours)`:'')+(r.length-1>best.a.length?` | ${r.length-1-best.a.length} rows skipped (dates or prices could not be read)`:'');return best}
+ const ic={};best.a.forEach(t=>{const q=iRoot(t.sym);ic[q]=(ic[q]||0)+1});const icx=Object.keys(ic).length>1||INSTSEL!='all'?' | Instruments in this file: '+Object.keys(ic).map(q=>q+' '+ic[q]).join(', ')+(INSTSEL!='all'?' (showing only '+INSTSEL+')':''):'';
+ tznote='CSV timezone: '+best.tz+icx+(best.n?` (WARNING: ${best.n} trades fall in market-closed hours)`:'')+(r.length-1>best.a.length?` | ${r.length-1-best.a.length} rows skipped (dates or prices could not be read)`:'');return best}
 
 const fmt=s=>new Intl.DateTimeFormat('en-GB',{timeZone:$('disptz').value,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(s*1000));
 const win=t=>net(t)>0;
 const usd=v=>isNaN(v)?'-':(v<0?'-':v>0?'+':'')+'$'+Math.abs(v).toFixed(2);
-const gross=t=>(t.xp-t.ep)*(t.long?1:-1)*2*(+t.size||1);
+const INST={MNQ:{pv:2,tick:.25,name:'Micro Nasdaq-100'},MES:{pv:5,tick:.25,name:'Micro S&P 500'},MGC:{pv:10,tick:.1,name:'Micro Gold'}},iRoot=(s,d)=>{const m=/^(MNQ|MES|MGC)/i.exec(String(s||'').trim());return m?m[1].toUpperCase():(d===undefined?'MNQ':d)},iPv=t=>INST[iRoot(t&&t.sym)].pv;
+let INSTSEL='all',curCsv='';try{INSTSEL=['all','MNQ','MES','MGC'].includes(localStorage.instSel)?localStorage.instSel:'all'}catch(e){}
+const instOK=t=>INSTSEL=='all'||iRoot(t.sym)==INSTSEL,PAI=()=>INSTSEL!='all'?INSTSEL:'MNQ';
+try{document.getElementById('instsel').value=INSTSEL}catch(e){}
+async function setInstSel(v){INSTSEL=v;try{localStorage.instSel=v}catch(e){}if(v!='all'){if(PM.inst!=v)pmInst(v);if(RP.inst!=v)rpInst(v)}
+ cmp.data=null;try{if(curCsv)await openCsv(curCsv,csvName)}catch(e){}
+ const f={dash:showDash,daily:showJournal,accts:showAccts,trades:showTrades,summary:showSummary,pat:showPatterns,hab:showHabits,plan:showPlan,rp:showReplay}[curView];if(f)f()}
+const gross=t=>(t.xp-t.ep)*(t.long?1:-1)*iPv(t)*(+t.size||1);
 const cost=t=>(isNaN(t.fees)?0:t.fees)+(isNaN(t.comm)?0:t.comm);
 const grs=t=>isNaN(t.pnl)?gross(t):t.pnl;
 const net=t=>grs(t)-cost(t);
@@ -842,7 +916,7 @@ const chartH=()=>innerWidth<800?380:Math.max(700,innerHeight-230);
 new ResizeObserver(()=>{if(chart){$('chart').style.height=chartH()+'px';chart.resize(chartW(),chartH(),true)}}).observe($('right'));
 const fmtF=()=>new Intl.DateTimeFormat('en-GB',{timeZone:$('disptz').value,day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 function rows(t,i){const f=x=>fmtF().format(new Date(x*1000)),p=(t.xp-t.ep)*(t.long?1:-1),du=Math.round(t.xt-t.et),n=v=>isNaN(v)?'-':v;
- return [['Trade','#'+(i+1)+' of '+trades.length],['Side',t.long?'LONG':'SHORT'],['Result',win(t)?'WIN':'LOSS'],['Contract',(t.sym||'-')+' x '+(t.size||1)],['Points',(p>0?'+':'')+p.toFixed(2)],['Gross $ (pts x $2)',usd(gross(t))],
+ return [['Trade','#'+(i+1)+' of '+trades.length],['Side',t.long?'LONG':'SHORT'],['Result',win(t)?'WIN':'LOSS'],['Contract',(t.sym||'-')+' x '+(t.size||1)],['Points',(p>0?'+':'')+p.toFixed(2)],['Gross $ (pts x $'+iPv(t)+')',usd(gross(t))],
  ['Entry',t.ep+' @ '+f(t.et)],['Exit',t.xp+' @ '+f(t.xt)],['Gross PnL',usd(grs(t))],['Fees / Comm',n(t.fees)+' / '+n(t.comm)],['Net PnL',usd(net(t))],['Duration',Math.floor(du/60)+'m '+du%60+'s'],['Day running',usd(t.run)],['Day end net ('+t.day+')',usd(days[t.day].sum)+' | '+days[t.day].n+' trades'],['Time zone',$('disptz').value]]}
 function draw(t,d){const c=agg(d.bars,TFS[tf]);
  if(t.et<c[0].u||t.xt>c[c.length-1].u+TFS[tf]*60)throw new Error('Trade time ('+fmt(t.et)+' '+$('disptz').value+') is outside the data returned - the CSV timezone may be wrong. '+tznote);
@@ -868,7 +942,7 @@ function shot(){const t=trades[sel],[W,Hh]=$('psz').value.split('x').map(Number)
  const k=cv.width/1280,R=rows(t,sel),o=document.createElement('canvas'),hh=46*k,fh=152*k,n=notes[nk(t)],hn=pn&&n&&(n.text||n.tags.length)?64*k:0;
  o.width=cv.width;o.height=cv.height+hh+fh+hn;
  const g=o.getContext('2d');g.fillStyle='#0f1115';g.fillRect(0,0,o.width,o.height);g.fillStyle='#fff';g.font=`bold ${20*k}px sans-serif`;
- g.fillText(`MNQ ${tf} | ${t.long?'LONG':'SHORT'} ${t.ep} -> ${t.xp} (${win(t)?'WIN':'LOSS'} ${usd(net(t))})`,14*k,31*k);
+ g.fillText(`${iRoot(t.sym)} ${tf} | ${t.long?'LONG':'SHORT'} ${t.ep} -> ${t.xp} (${win(t)?'WIN':'LOSS'} ${usd(net(t))})`,14*k,31*k);
  g.drawImage(cv,0,hh);g.font=`${15*k}px sans-serif`;
  R.forEach((x,i)=>{const cx=14*k+(i%3)*(o.width/3),cy=hh+cv.height+28*k+Math.floor(i/3)*28*k;g.fillStyle='#8b93a7';g.fillText(x[0]+': ',cx,cy);g.fillStyle=(x[0]=='Result'||x[0]=='Net PnL')?(net(t)>=0?'#26a69a':'#ef5350'):x[0]=='Day running'?(t.run>=0?'#26a69a':'#ef5350'):x[0].startsWith('Day end')?(days[t.day].sum>=0?'#26a69a':'#ef5350'):'#fff';g.fillText(x[1],cx+g.measureText(x[0]+': ').width,cy)});
  if(hn){const y=hh+cv.height+fh;g.font=`${15*k}px sans-serif`;g.fillStyle='#9aa3b8';g.fillText('Tags: '+(n.tags.join(', ')||'-'),14*k,y+18*k);g.fillStyle='#fff';
@@ -1251,7 +1325,7 @@ function showSummary(){sumOn=true;syncNote();const v=view(),S=stats(v),pc=x=>(x*
  <div class="c2" style="padding:0;margin-top:12px"><div class="mu" style="padding:10px 12px">By time of day (New York time)</div>${TB.filter(b=>S.byT[b]).map(b=>row(b,S.byT[b])).join('')}</div>
  ${sizeHtml(S)}<div style="margin:12px 0;display:flex;gap:8px"><button onclick="sumPng()">Save summary as PNG</button><button onclick="sumCsv()">Export day table (CSV)</button></div>`;if([...(($('scd').options)||[])].some(o=>o.value==scSel.d))$('scd').value=scSel.d;$('scr').value=scSel.r;$('scl').value=scSel.l;$('scdot').checked=scSel.dot;renderSession();st('Summary view | click any trade or a day to go back to the chart')}
 function sumPng(){const S=stats(view()),D=Object.entries(S.byDay).sort(),W=1280,H=190+D.length*34+40,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
- g.fillStyle='#0b0d11';g.fillRect(0,0,W,H);g.fillStyle='#fff';g.font='bold 28px sans-serif';g.fillText('MNQ summary | '+csvName,24,44);
+ g.fillStyle='#0b0d11';g.fillRect(0,0,W,H);g.fillStyle='#fff';g.font='bold 28px sans-serif';g.fillText((INSTSEL=='all'?'Trade':INSTSEL)+' summary | '+csvName,24,44);
  [['Net',usd(S.net)],['Win rate',(S.wr*100).toFixed(0)+'%'],['Trades',S.n],['Avg win',usd(S.aw)],['Avg loss',usd(S.al)],['Profit factor',isFinite(S.pf)?S.pf.toFixed(2):'-']].forEach((x,i)=>{g.font='15px sans-serif';g.fillStyle='#9aa3b8';g.fillText(x[0],24+i*205,92);g.font='bold 26px sans-serif';g.fillStyle=['Net','Avg win','Avg loss'].includes(x[0])?(String(x[1])[0]=='-'?'#ef5350':'#26a69a'):'#fff';g.fillText(x[1],24+i*205,126)});
  const mx=Math.max(1,...D.map(x=>Math.abs(x[1].s)));D.forEach(([d,o],i)=>{const y=180+i*34;g.font='16px sans-serif';g.fillStyle='#fff';g.fillText(dlab(d),24,y);g.fillStyle='#9aa3b8';g.fillText(`${o.n} trades | Win ${(o.w/o.n*100).toFixed(0)}%`,220,y);g.fillStyle=o.s>=0?'#26a69a':'#ef5350';g.fillRect(480,y-14,Math.abs(o.s)/mx*560,16);g.textAlign='right';g.fillText(usd(o.s),W-24,y);g.textAlign='left'});
  nS=nR=0;save('summary.png',c.toDataURL('image/png')).then(()=>st('Saved'+(nR?' (replaced old file)':'')+': '+lastFile)).catch(e=>st(e.message,1))}
@@ -1275,7 +1349,7 @@ $('cup').oninput=$('cdn').oninput=()=>{$('cpre').value='';applyColors()};
 let sv=['#26a69a','#ef5350'];try{const x=(localStorage.cc||'').split(',');if(x.length==2)sv=x}catch(e){}
 $('cup').value=sv[0];$('cdn').value=sv[1];
 $('cpre').value=Object.keys(CP).find(k=>CP[k][0]==sv[0]&&CP[k][1]==sv[1])||'';
-async function openCsv(x,name){csvName=name;try{load(x);notes=await(await fetch('/api/notes_get',{method:'POST',body:JSON.stringify({folder:csvName})})).json();if(notes.error)notes={};flt={res:'all',side:'all',day:'all',time:'all',size:'all',sort:'t'};sel=-1;renderList();st(trades.length+' trades loaded | Total net '+usd(trades.reduce((a,t)=>a+net(t),0))+' | '+tznote);syncReviews();if(trades.length)showDash();return true}catch(er){st(er.message,1);return false}}
+async function openCsv(x,name){csvName=name;curCsv=x;try{load(x);notes=await(await fetch('/api/notes_get',{method:'POST',body:JSON.stringify({folder:csvName})})).json();if(notes.error)notes={};flt={res:'all',side:'all',day:'all',time:'all',size:'all',sort:'t'};sel=-1;renderList();st(trades.length+' trades loaded | Total net '+usd(trades.reduce((a,t)=>a+net(t),0))+' | '+tznote);syncReviews();if(trades.length)showDash();return true}catch(er){st(er.message,1);return false}}
 let logNames=[];
 function renderLogs(){$('slogm').innerHTML=logNames.length?logNames.map((n,i)=>`<div class="lr"><span class="ln" onclick="pickLog(${i})">${esc(n)}</span><span class="lx" title="Rename (for example to the account name)" onclick="renLog(${i})">&#9998;</span><span class="lx" title="Delete this saved file" onclick="delLog(${i})">&#10005;</span></div>`).join(''):'<div class="lr mu">Nothing saved yet</div>'}
 async function loadLogs(){try{const r=await(await fetch('/api/log_list',{method:'POST',body:'{}'})).json();logNames=r.names||[];renderLogs()}catch(e){}}
@@ -1388,7 +1462,7 @@ const needN=e=>e.st.sd>0&&e.st.mean>0?Math.ceil(2.485**2*e.st.sd**2/e.st.mean**2
 function paReadP(){const g=i=>$(i)?+$(i).value:0,P=PA.P;P.tf=g('pa_tf')||5;P.extPts=g('pa_ext')||50;P.extK=Math.max(2,Math.min(20,g('pa_k')||6));P.tol=g('pa_tol')||10;P.bias=$('pa_bias').value;P.minN=Math.max(5,g('pa_min')||10);P.ses=$('pa_ses')?$('pa_ses').value:'all';try{localStorage.paP=JSON.stringify(P)}catch(e){}}
 async function paRun(){if(PA.busy)return;if(needLogin()){needKey();return}const say=m=>{const e=$('pastat');if(e)e.textContent=m};PA.busy=1;paReadP();
  try{say('Loading your accounts...');await loadAccts();const all=acctNames();if(!PA.sel)PA.sel=all.slice();const names=all.filter(n=>PA.sel.includes(n));if(!names.length){say('Tick at least one account.');PA.busy=0;return}
-  let other=0;const by={};names.forEach(n=>by[n]=cmp.data[n].filter(t=>{if(t.sym&&!/^MNQ/i.test(t.sym)){other++;return false}return PA.P.ses=='all'||bucket(t)==PA.P.ses}));
+  let other=0;const by={};names.forEach(n=>by[n]=cmp.data[n].filter(t=>{if(t.sym&&iRoot(t.sym,'')!=PAI()){other++;return false}return PA.P.ses=='all'||bucket(t)==PA.P.ses}));
   const D=new Map();names.forEach(n=>by[n].forEach(t=>{const k=paKey(t);if(!D.has(k))D.set(k,t)}));
   const G=new Map();for(const t of D.values()){const k=(t.sym||'MNQ')+'|'+t.day;if(!G.has(k))G.set(k,[]);G.get(k).push(t)}
   const keys=[...G.keys()].filter(k=>!pbars[k]);let done=0,errs=0,first='';const tot=keys.length;
@@ -1530,7 +1604,7 @@ function hbRender(){const box=$('hb'),P=HB.P,R=HB.res,nm=cmp.data?acctNames():[]
  `<details class="cd2"><summary style="cursor:pointer;font-weight:600">How to read this</summary><div class="mu" style="line-height:1.8;margin-top:8px">A "trade" here is one row of your export. If you add to a position in pieces, those rows can look like sizing up, so check the examples before drawing conclusions. Only trades on the same trading day are compared, and the "trade before" is the last one that had already closed. <b>p</b> is the chance of seeing a gap this big by luck alone; four habits are tested, so only trust p under 0.01 as clear, and 0.01 to 0.05 as a lead. <b>Money effect of the extra contracts</b> = for each trade where you sized up, its result per contract times the extra contracts you took. It is an estimate of what the larger size added or cost, not a promise about the future. Small samples (under about 20 trades or days) can show a habit by chance or hide a real one.</div></details>`}
 async function showHabits(){setView('hab');RH.nc={};HB.tagLoaded=0;if(cmp.data)hbRun();else hbRender();st('');await loadAccts();hbRun();await hbTagLoad();hbRender()}
 /* ===== PLAN: pre-market analysis before the NY open, and day-end review ===== */
-const PM={fb:null,lastFull:0,dh:0,vw:{lv:1,lc:1,ial:0,leg:1},lvx:{every:5,busy:0,rtt:0,rtts:[],at:0,lag:null,err:'',note:'',newest:0,n:0},tf:'15m',date:'',asof:'latest',B:null,end:0,lv:null,plan:null,all:{},built:0,busy:0,ch:null,tm:null,sv:null,sum:null},PM_TF={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},PM_N={'1m':150,'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},PM_NY='America/New_York',PM_BIAS=['Bullish','Bearish','Neutral','No view'],PM_FOL=['Yes','Partly','No'];
+const PM={inst:'MNQ',fb:null,lastFull:0,dh:0,vw:{lv:1,lc:1,ial:0,leg:1},lvx:{every:5,busy:0,rtt:0,rtts:[],at:0,lag:null,err:'',note:'',newest:0,n:0},tf:'15m',date:'',asof:'latest',B:null,end:0,lv:null,plan:null,all:{},built:0,busy:0,ch:null,tm:null,sv:null,sum:null},PM_TF={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},PM_N={'1m':150,'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},PM_NY='America/New_York',PM_BIAS=['Bullish','Bearish','Neutral','No view'],PM_FOL=['Yes','Partly','No'];
 const pmNyAt=(D,h,m)=>{const L=Date.parse(D+'T00:00:00Z')/1000+h*3600+m*60;let u=L-off(PM_NY,L*1000);u=L-off(PM_NY,u*1000);return u},pmDow=D=>new Date(D+'T12:00:00Z').getUTCDay(),pmAdd=(D,k)=>new Date(Date.parse(D+'T12:00:00Z')+k*86400000).toISOString().slice(0,10),pmWk=D=>[0,6].includes(pmDow(D)),
  pmToday=()=>{let D=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date());while(pmWk(D))D=pmAdd(D,1);return D},
  pmEnd=()=>{const now=Math.floor(Date.now()/1000);if(PM.asof=='open')return Math.min(now,pmNyAt(PM.date,9,30));if(PM.date==pmToday())return now;return Math.min(now,pmNyAt(PM.date,17,0))},
@@ -1542,11 +1616,11 @@ function pmLevels(B,D,end){const open=pmNyAt(D,9,30),hl=(a,b)=>{const q=B.filter
  return{on:hl(pmNyAt(pmAdd(D,-1),18,0),Math.min(end,open)),pd,pdD}}
 function pmSummary(B,end){const E=B[B.length-1].time+60,live=end-E<300,out={};for(const k in PM_TF){const c=pmAgg(B,PM_TF[k]),L=c[c.length-1],done=L.u+PM_TF[k]*60<=E||!live,lc=done?L:c[c.length-2],fm=done?null:L;out[k]={c,lc,fm}}return{out,price:B[B.length-1].close,E,live}}
 async function pmBars(){if(PM.busy)return;if(needLogin()){needKey();return}const say=m=>{const e=$('pm_s');if(e){e.textContent=m;e.className='mu'}};PM.busy=1;say('Loading candles from TopstepX...');
- try{const end=pmEnd(),r=await fetch('/api/bars',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),symbol:'',start:Math.floor(end/86400)*86400-10*86400,end:end+60})}),d=await r.json();if(d.error)throw new Error(d.error);const B=d.bars.filter(x=>x.time<end);if(B.length<60)throw new Error('Not enough candles came back (market closed, or too early for this date).');
+ try{const end=pmEnd(),r=await fetch('/api/bars',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),symbol:'',instrument:PM.inst,start:Math.floor(end/86400)*86400-10*86400,end:end+60})}),d=await r.json();if(d.error)throw new Error(d.error);const B=d.bars.filter(x=>x.time<end);if(B.length<60)throw new Error('Not enough candles came back (market closed, or too early for this date).');
   PM.B=B;PM.end=end;PM.fb=null;PM.lastFull=Date.now();PM.lv=pmLevels(B,PM.date,end);PM.sum=pmSummary(B,end);PM.sum.contract=d.contract;say('Candles up to '+pmTm(PM.sum.E,'Asia/Kolkata')+' IST / '+pmTm(PM.sum.E,PM_NY)+' New York.');pmShow();pmLiveUI()}
  catch(e){say(e.message);$('pm_s').className='err'}PM.busy=0}
 function pmShow(){if(!PM.sum)return;const S=PM.sum,tz=$('disptz').value;
- $('pm_strip').innerHTML=`<div class="cd2" style="padding:10px 14px"><div class="mu">Current price</div><div style="font-size:22px;font-weight:700" id="pm_px">${pmF(PM.fb?PM.fb.close:S.price)}</div><div class="mu" style="font-size:11px">${esc(S.contract||'MNQ')}</div></div>`+Object.keys(PM_TF).map(k=>{const o=S.out[k],c=o.lc;if(!c)return '';const up=c.close>=c.open,cl=up?'w':'l',t=c.u+PM_TF[k]*60;return `<div class="cd2 cl" onclick="pmTf('${k}')" style="padding:10px 14px;cursor:pointer;${k==PM.tf?'border-color:#4c8dff;background:#1a2030':''}"><div class="mu">${k} last close</div><div style="font-size:22px;font-weight:700" class="${cl}">${pmF(c.close)}</div><div class="mu" style="font-size:11px">${up?'up':'down'} ${pmF(Math.abs(c.close-c.open))} | closed ${pmTm(t,'Asia/Kolkata').slice(7)} IST / ${pmTm(t,PM_NY).slice(7)} NY${o.fm?` | forming: ${pmF(o.fm.close)}`:''}</div></div>`}).join('');
+ $('pm_strip').innerHTML=`<div class="cd2" style="padding:10px 14px"><div class="mu">Current price</div><div style="font-size:22px;font-weight:700" id="pm_px">${pmF(PM.fb?PM.fb.close:S.price)}</div><div class="mu" style="font-size:11px">${esc(S.contract||PM.inst)}</div></div>`+Object.keys(PM_TF).map(k=>{const o=S.out[k],c=o.lc;if(!c)return '';const up=c.close>=c.open,cl=up?'w':'l',t=c.u+PM_TF[k]*60;return `<div class="cd2 cl" onclick="pmTf('${k}')" style="padding:10px 14px;cursor:pointer;${k==PM.tf?'border-color:#4c8dff;background:#1a2030':''}"><div class="mu">${k} last close</div><div style="font-size:22px;font-weight:700" class="${cl}">${pmF(c.close)}</div><div class="mu" style="font-size:11px">${up?'up':'down'} ${pmF(Math.abs(c.close-c.open))} | closed ${pmTm(t,'Asia/Kolkata').slice(7)} IST / ${pmTm(t,PM_NY).slice(7)} NY${o.fm?` | forming: ${pmF(o.fm.close)}`:''}</div></div>`}).join('');
  const lv=PM.lv,ch=(l,v)=>v?`<span class="chip2"><span class="mu">${l}</span> <b>${pmF(v.hi)}</b> / <b>${pmF(v.lo)}</b></span>`:'';
  $('pm_lv').innerHTML=ch('Overnight high / low (from 18:00 NY)',lv.on)+(lv.pd?ch('Previous day '+dlab(lv.pdD)+', 9:30-16:00 NY, high / low',lv.pd)+`<span class="chip2"><span class="mu">Previous day close</span> <b>${pmF(lv.pd.close)}</b></span>`:'');
  document.querySelectorAll('#pm_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==PM.tf));pmDraw()}
@@ -1554,7 +1628,7 @@ function pmShow(){if(!PM.sum)return;const S=PM.sum,tz=$('disptz').value;
 /* ----- live price on the Plan chart ----- */
 function pmLiveOn(){return curView=='plan'&&!document.hidden&&PM.sum&&PM.asof=='latest'&&PM.date==pmToday()&&!PM.busy&&PM.lvx.every>0}
 async function pmLiveRun(){const X=PM.lvx;let wait=2000;
- if(pmLiveOn()&&!X.busy){X.busy=1;const t0=performance.now();try{const r=await(await fetch('/api/live',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),minutes:30})})).json();if(r.error)throw new Error(r.error);const rtt=Math.round(performance.now()-t0);X.rtts.push(rtt);if(X.rtts.length>20)X.rtts.shift();X.rtt=rtt;X.err='';pmLiveApply(r)}catch(e){X.err=e.message;pmLiveUI()}X.busy=0;wait=Math.max(1000,X.every*1000-(performance.now()-t0))}
+ if(pmLiveOn()&&!X.busy){X.busy=1;const t0=performance.now();try{const r=await(await fetch('/api/live',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),minutes:30,instrument:PM.inst})})).json();if(r.error)throw new Error(r.error);const rtt=Math.round(performance.now()-t0);X.rtts.push(rtt);if(X.rtts.length>20)X.rtts.shift();X.rtt=rtt;X.err='';pmLiveApply(r)}catch(e){X.err=e.message;pmLiveUI()}X.busy=0;wait=Math.max(1000,X.every*1000-(performance.now()-t0))}
  else if(pmLiveOn())wait=1000;setTimeout(pmLiveRun,wait)}
 function pmLiveApply(r){const X=PM.lvx,bars=r.bars||[],B=PM.B;X.at=Date.now();X.n++;
  if(!bars.length||!B||!B.length){X.lag=null;X.note='TopstepX returned no candles for the last 30 minutes (market closed?).';pmLiveUI();return}
@@ -1578,6 +1652,7 @@ function pmDataUI(){const d=$('pm_data'),b=$('pm_db');if(!d)return;d.style.displ
 function pmVwTog(){const e=$('pm_vw');e.style.display=e.style.display=='none'?'block':'none'}
 function pmVw(){const g=k=>$('pm_vw_'+k).checked?1:0;PM.vw={lv:g('lv'),lc:g('lc'),ial:g('ial'),leg:g('leg')};try{localStorage.pmVw=JSON.stringify(PM.vw)}catch(e){}pmVwUI();if(PM.sum){pmDraw();pmTick()}}
 function pmVwUI(){['lv','lc','ial','leg'].forEach(k=>{const c=$('pm_vw_'+k);if(c)c.checked=!!PM.vw[k]});const l=$('pm_leg');if(l)l.style.display=PM.vw.leg?'':'none'}
+function pmInst(v){if(!INST[v]||v==PM.inst)return;PM.inst=v;try{localStorage.pmInst=v}catch(e){}const e=$('pm_in');if(e)e.value=v;PM.sum=null;PM.B=null;PM.fb=null;PM.lv=null;PM.cur=null;if(PM.ch){try{PM.ch.remove()}catch(x){}PM.ch=null}PM.lvx.lag=null;PM.lvx.newest=0;PM.lvx.isLive=0;if(PM.built&&curView=='plan')pmBars()}
 function pmTf(k){PM.tf=k;try{localStorage.pmTf=k}catch(e){}pmShow();htfUI()}
 function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('disptz').value,oc={},up=$('cup').value,dn=$('cdn').value,lc=S.out[k].lc,el=$('pm_ch'),lv=PM.lv;
  const data=c.map(x=>{const h=Math.floor(x.u/3600);oc[h]??=off(dz,h*3600000);return{time:x.u+oc[h],open:x.open,high:x.high,low:x.low,close:x.close,u:x.u,v:x.v}});
@@ -1590,46 +1665,48 @@ function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('d
  if(PM.vw.lv&&lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(PM.vw.lv&&lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
  if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}pmApplyMarkers();piRefresh();DR.dirty=1;if(PM.fb)pmTick()}
 /* ===== Higher-timeframe candles drawn hollow on a lower-timeframe Plan chart ===== */
-const HT_TF=[5,15,30,60,240],HT_NM={5:'5m',15:'15m',30:'30m',60:'1h',240:'4h'},htfDef=()=>({on:1,tf:{5:1,15:1,30:1,60:0,240:0},col:{5:'#ffd54f',15:'#4c8dff',30:'#ff9800',60:'#ab47bc',240:'#26c6da'},mode:'dir',up:'#26a69a',dn:'#ef5350',w:1.5,ls:'solid',fill:0,wick:1,bw:100,n:3,lbl:1,left:0,open:0,range:0}),HT={o:htfDef(),nc:{},loaded:0};
-function htfLoad(){if(HT.loaded)return;HT.loaded=1;try{const v=JSON.parse(localStorage.pmHtf||'null');if(v){const d=htfDef();HT.o={...d,...v,tf:{...d.tf,...(v.tf||{})},col:{...d.col,...(v.col||{})}}}}catch(e){}}
+const HT_TF=[5,15,30,60,240],HT_NM={5:'5m',15:'15m',30:'30m',60:'1h',240:'4h'},htfDef=()=>({ver:2,on:1,tf:{5:0,15:1,30:1,60:0,240:0},col:{5:'#ffd54f',15:'#4c8dff',30:'#ff9800',60:'#ab47bc',240:'#26c6da'},mode:'tf',up:'#26a69a',dn:'#ef5350',w:1.5,ls:'solid',fill:0,fade:.6,wick:0,bw:100,n:0,lbl:1,left:0,open:0,range:0}),HT={o:htfDef(),nc:{},loaded:0};
+function htfLoad(){if(HT.loaded)return;HT.loaded=1;try{const v=JSON.parse(localStorage.pmHtf||'null');if(v){const d=htfDef(),m={tf:{...d.tf,...(v.tf||{})},col:{...d.col,...(v.col||{})}};HT.o=(v.ver||0)>=2?{...d,...v,...m}:{...d,on:v.on==null?1:v.on,...m}}}catch(e){}}
 function htfSave(){try{localStorage.pmHtf=JSON.stringify(HT.o)}catch(e){}}
 function htfTog(){const e=$('pm_hc');const o=e.style.display=='none';if(o)htfUI();e.style.display=o?'block':'none'}
-function htfUI(){const e=$('pm_hc');if(!e)return;htfLoad();const o=HT.o,m=PM_TF[PM.cur?PM.cur.tf:PM.tf]||5;
- const sel=(id,opts,v)=>`<select id="${id}" onchange="htfSet()">${opts.map(x=>`<option value="${x[0]}" ${String(x[0])==String(v)?'selected':''}>${x[1]}</option>`).join('')}</select>`,
- row=(l,c)=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span class="mu" style="font-size:12.5px">${l}</span><span>${c}</span></div>`,
+function htfUI(){const e=$('pm_hc');if(!e)return;htfLoad();const o=HT.o,m=PM_TF[PM.cur?PM.cur.tf:PM.tf]||5,byTf=o.mode=='tf';
+ const sel=(id,opts,v,fn)=>`<select id="${id}" onchange="${fn||'htfSet()'}">${opts.map(x=>`<option value="${x[0]}" ${String(x[0])==String(v)?'selected':''}>${x[1]}</option>`).join('')}</select>`,
+ row=(l,c,dim)=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;opacity:${dim?.4:1}"><span class="mu" style="font-size:12.5px">${l}</span><span>${c}</span></div>`,
  chk=(id,v,l)=>`<label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="${id}" ${v?'checked':''} onchange="htfSet()"> ${l}</label>`,
- col=(id,v)=>`<input type="color" id="${id}" value="${v}" onchange="htfSet()" style="width:30px;height:22px;padding:0;border:0;background:none;vertical-align:middle">`;
- e.innerHTML=chk('hc_on',o.on,'<b>Show higher-timeframe candles</b> (hollow, drawn over the chart)')+`<div class="mu" style="margin:6px 0 2px">Which higher timeframes</div>`+HT_TF.map(h=>{const ok=h>m&&h%m==0;return `<div style="display:flex;align-items:center;gap:8px;opacity:${ok?1:.4}"><input type="checkbox" id="hc_t${h}" ${o.tf[h]?'checked':''} ${ok?'':'disabled'} onchange="htfSet()"><span style="width:30px">${HT_NM[h]}</span>${col('hc_c'+h,o.col[h])}<span class="mu" style="font-size:11px">${ok?'its colour when colouring by timeframe':'needs a lower chart timeframe'}</span></div>`}).join('')
+ col=(id,v)=>`<input type="color" id="${id}" value="${v}" oninput="htfSet()" style="width:30px;height:22px;padding:0;border:0;background:none;vertical-align:middle">`;
+ e.innerHTML=chk('hc_on',o.on,'<b>Show higher-timeframe candles</b> (hollow, drawn over the chart)')+`<div class="mu" style="margin:6px 0 2px">Which higher timeframes${byTf?' and their border colour':''}</div>`+HT_TF.map(h=>{const ok=h>m&&h%m==0;return `<div style="display:flex;align-items:center;gap:8px;opacity:${ok?1:.4}"><input type="checkbox" id="hc_t${h}" ${o.tf[h]?'checked':''} ${ok?'':'disabled'} onchange="htfSet()"><span style="width:30px">${HT_NM[h]}</span><span style="opacity:${byTf?1:.35}">${col('hc_c'+h,o.col[h])}</span><span class="mu" style="font-size:11px">${ok?(byTf?'border colour':'colour not used (colouring by direction)'):'needs a lower chart timeframe'}</span></div>`}).join('')
  +`<div style="border-top:1px solid #232938;margin:8px 0 4px"></div>`
- +row('Colour candles by',sel('hc_mode',[['dir','Direction (up / down)'],['tf','Timeframe']],o.mode))
- +row('Up colour / down colour',col('hc_up',o.up)+' '+col('hc_dn',o.dn))
+ +row('Border colour comes from',sel('hc_mode',[['tf','The timeframe (colours above)'],['dir','Direction (up / down)']],o.mode,'htfSet(1)'))
+ +row(byTf?'Inside tint: up / down colour':'Up colour / down colour',col('hc_up',o.up)+' '+col('hc_dn',o.dn))
+ +row('Inside colour',sel('hc_fill',[[0,'Hollow (none)'],[0.05,'Faint tint'],[0.1,'Light tint'],[0.2,'Medium tint'],[0.3,'Strong tint']],o.fill))
  +row('Border thickness',sel('hc_w',[[1,'Thin'],[1.5,'Normal'],[2,'Thick'],[3,'Very thick'],[4,'Extra thick']],o.w))
  +row('Border style',sel('hc_ls',[['solid','Solid'],['dashed','Dashed'],['dotted','Dotted']],o.ls))
- +row('Inside colour',sel('hc_fill',[[0,'Hollow (none)'],[0.05,'Faint tint'],[0.1,'Light tint'],[0.2,'Medium tint'],[0.3,'Strong tint']],o.fill))
+ +row('Candles shown',sel('hc_n',[[0,'All on screen'],[1,'Only the forming one'],[2,'Last 2'],[3,'Last 3'],[5,'Last 5'],[10,'Last 10']],o.n))
+ +row('Closed candles',sel('hc_fade',[[1,'Full strength'],[0.6,'Faded'],[0.35,'Very faded'],[0.2,'Barely visible']],o.fade))
  +row('Body width',sel('hc_bw',[[100,'Full period'],[80,'80%'],[60,'60%'],[40,'40%'],[25,'25%']],o.bw))
- +row('Candles shown',sel('hc_n',[[1,'Only the forming one'],[2,'Last 2'],[3,'Last 3'],[5,'Last 5'],[10,'Last 10'],[0,'All on screen']],o.n))
- +chk('hc_wick',o.wick,'High / low wick')+chk('hc_range',o.range,'Faint box around the full high to low range')+chk('hc_open',o.open,'Dotted line from the forming candle\'s open')+chk('hc_lbl',o.lbl,'Label each candle (15m, 30m...)')+chk('hc_left',o.left,'Show time left to close on the forming candle')
+ +row('Labels',sel('hc_lbl',[[0,'None'],[1,'Forming candle only'],[2,'Every candle']],o.lbl))
+ +chk('hc_wick',o.wick,'High / low wick')+chk('hc_range',o.range,'Faint box around the full high to low range')+chk('hc_open',o.open,'Dotted line from the forming candle\'s open')+chk('hc_left',o.left,'Show time left to close on the forming candle')
  +`<div style="margin-top:8px"><button onclick="htfReset()">Reset to defaults</button></div>`}
-function htfSet(){const o=HT.o,g=i=>$(i),on=i=>g(i)&&g(i).checked?1:0;o.on=on('hc_on');HT_TF.forEach(h=>{if(!g('hc_t'+h).disabled)o.tf[h]=on('hc_t'+h);o.col[h]=g('hc_c'+h).value});o.mode=g('hc_mode').value;o.up=g('hc_up').value;o.dn=g('hc_dn').value;o.w=+g('hc_w').value;o.ls=g('hc_ls').value;o.fill=+g('hc_fill').value;o.bw=+g('hc_bw').value;o.n=+g('hc_n').value;['wick','lbl','left','open','range'].forEach(k=>{o[k]=on('hc_'+k)});htfSave();DR.dirty=1}
-function htfReset(){HT.o=htfDef();htfSave();htfUI();DR.dirty=1}
+function htfSet(redraw){const o=HT.o,g=i=>$(i),on=i=>g(i)&&g(i).checked?1:0;o.ver=2;o.on=on('hc_on');HT_TF.forEach(h=>{if(!g('hc_t'+h).disabled)o.tf[h]=on('hc_t'+h);o.col[h]=g('hc_c'+h).value});o.mode=g('hc_mode').value;o.up=g('hc_up').value;o.dn=g('hc_dn').value;o.w=+g('hc_w').value;o.ls=g('hc_ls').value;o.fill=+g('hc_fill').value;o.fade=+g('hc_fade').value;o.bw=+g('hc_bw').value;o.n=+g('hc_n').value;o.lbl=+g('hc_lbl').value;['wick','left','open','range'].forEach(k=>{o[k]=on('hc_'+k)});htfSave();DR.dirty=1;if(redraw)htfUI()}
+function htfReset(){const c=HT.o.col;HT.o={...htfDef(),col:{...c}};htfSave();htfUI();DR.dirty=1}
 function htfU(u,h){const k=Math.floor(u/3600),nc=HT.nc[k]??=off(PM_NY,k*3600000),s=h*60;return Math.floor((u+nc-64800)/s)*s+64800-nc}
+function htfGroups(D,h,lo,hi){let a=lo;while(a>0&&htfU(D[a-1].u,h)==htfU(D[a].u,h))a--;let b=hi;while(b<D.length-1&&htfU(D[b+1].u,h)==htfU(D[b].u,h))b++;
+ const gs=[];let cur=null;for(let i=a;i<=b;i++){const x=D[i],u=htfU(x.u,h);if(!cur||cur.u!=u){cur={u,a:i,b:i,o:x.open,h:x.high,l:x.low,c:x.close};gs.push(cur)}else{cur.b=i;if(x.high>cur.h)cur.h=x.high;if(x.low<cur.l)cur.l=x.low;cur.c=x.close}}return gs.filter(q=>q.b>=lo&&q.a<=hi)}
 function htfDraw(g,PW,PH){htfLoad();const o=HT.o,C=PM.cur;if(!o.on||!C||!C.data||!C.data.length)return;const m=PM_TF[C.tf],D=C.data,ts=C.ch.timeScale(),r=ts.getVisibleLogicalRange();if(!r)return;
  const act=HT_TF.filter(h=>o.tf[h]&&h>m&&h%m==0);if(!act.length)return;
- const lo=Math.max(0,Math.floor(r.from)-1),hi=Math.min(D.length-1,Math.ceil(r.to)+1),x0=ts.logicalToCoordinate(0),x1=ts.logicalToCoordinate(1),bs=(x0!=null&&x1!=null&&x1>x0)?x1-x0:6,py=v=>C.se.priceToCoordinate(v),now=Math.floor(Date.now()/1000),dash=o.ls=='dashed'?[7,4]:o.ls=='dotted'?[2,3]:[];
+ const lo=Math.max(0,Math.floor(r.from)-1),hi=Math.min(D.length-1,Math.ceil(r.to)+1),x0=ts.logicalToCoordinate(0),x1=ts.logicalToCoordinate(1),bs=(x0!=null&&x1!=null&&x1>x0)?x1-x0:6,py=v=>{const y=C.se.priceToCoordinate(v);return y==null?null:Math.round(y)},sx=v=>Math.round(v)+.5,now=Math.floor(Date.now()/1000),dash=o.ls=='dashed'?[7,4]:o.ls=='dotted'?[2,3]:[];
  g.save();g.font='11px sans-serif';
- act.forEach((h,rank)=>{let a=lo;while(a>0&&htfU(D[a-1].u,h)==htfU(D[a].u,h))a--;let b=hi;while(b<D.length-1&&htfU(D[b+1].u,h)==htfU(D[b].u,h))b++;
-  let gs=[],cur=null;for(let i=a;i<=b;i++){const x=D[i],u=htfU(x.u,h);if(!cur||cur.u!=u){cur={u,a:i,b:i,o:x.open,h:x.high,l:x.low,c:x.close};gs.push(cur)}else{cur.b=i;if(x.high>cur.h)cur.h=x.high;if(x.low<cur.l)cur.l=x.low;cur.c=x.close}}
-  gs=gs.filter(q=>q.b>=lo&&q.a<=hi);if(o.n>0)gs=gs.slice(-o.n);
+ act.slice().reverse().forEach((h,ri)=>{const rank=act.length-1-ri;let gs=htfGroups(D,h,lo,hi);if(o.n>0)gs=gs.slice(-o.n);
   gs.forEach((q,qi)=>{const xa=ts.logicalToCoordinate(q.a),xb=ts.logicalToCoordinate(q.b);if(xa==null||xb==null)return;const yO=py(q.o),yC=py(q.c),yH=py(q.h),yL=py(q.l);if([yO,yC,yH,yL].some(v=>v==null))return;
-   const up=q.c>=q.o,color=o.mode=='dir'?(up?o.up:o.dn):o.col[h],pad=rank*2,full=xb-xa+bs,w=Math.max(4,full*o.bw/100),cx=(xa+xb)/2,xl=cx-w/2-pad,xr=cx+w/2+pad,top=Math.min(yO,yC)-pad,hgt=Math.max(Math.abs(yC-yO),1.5)+pad*2,live=qi==gs.length-1&&q.b==D.length-1;
-   g.strokeStyle=color;g.fillStyle=color;g.lineWidth=o.w;g.setLineDash(dash);
-   if(o.range){g.save();g.globalAlpha=.35;g.setLineDash([3,3]);g.lineWidth=1;g.strokeRect(xl,Math.min(yH,yL),xr-xl,Math.abs(yL-yH));g.restore()}
-   if(o.fill>0){g.save();g.globalAlpha=o.fill;g.fillRect(xl,top,xr-xl,hgt);g.restore()}
-   if(o.wick){g.beginPath();g.moveTo(cx,yH);g.lineTo(cx,top);g.moveTo(cx,top+hgt);g.lineTo(cx,yL);g.stroke()}
+   const live=qi==gs.length-1&&q.b==D.length-1,up=q.c>=q.o,color=o.mode=='dir'?(up?o.up:o.dn):o.col[h],tint=o.mode=='dir'?color:(up?o.up:o.dn),full=xb-xa+bs,w=Math.max(4,full*o.bw/100),cx=(xa+xb)/2,xl=sx(cx-w/2),xr=sx(cx+w/2),top=Math.min(yO,yC)+.5,bot=Math.max(yO,yC)+.5,hgt=Math.max(bot-top,1);
+   g.globalAlpha=live?1:o.fade;g.strokeStyle=color;g.fillStyle=color;g.lineWidth=o.w;g.setLineDash(dash);
+   if(o.range){g.save();g.globalAlpha=g.globalAlpha*.5;g.setLineDash([3,3]);g.lineWidth=1;g.strokeRect(xl,Math.min(yH,yL)+.5,xr-xl,Math.abs(yL-yH));g.restore()}
+   if(o.fill>0){g.save();g.globalAlpha=g.globalAlpha*o.fill;g.fillStyle=tint;g.fillRect(xl,top,xr-xl,hgt);g.restore()}
+   if(o.wick){g.beginPath();g.moveTo(sx(cx),yH+.5);g.lineTo(sx(cx),top);g.moveTo(sx(cx),top+hgt);g.lineTo(sx(cx),yL+.5);g.stroke()}
    g.strokeRect(xl,top,xr-xl,hgt);
-   if(o.open&&live){g.save();g.globalAlpha=.7;g.setLineDash([2,4]);g.lineWidth=1;g.beginPath();g.moveTo(xl,yO);g.lineTo(PW,yO);g.stroke();g.restore()}
-   if(o.lbl||(o.left&&live)){let t=o.lbl?HT_NM[h]:'';if(o.left&&live){const rem=Math.max(0,q.u+h*60-now);if(rem>0&&rem<=h*60)t+=(t?' ':'')+Math.floor(rem/60)+':'+String(rem%60).padStart(2,'0')+' left'}
-    if(t){g.setLineDash([]);g.fillStyle=color;g.textBaseline='bottom';const ty=Math.min(yH,yL)-3-rank*12;g.fillText(t,Math.max(2,xl),ty<12?Math.max(yL,yH)+14+rank*12:ty)}}})});
+   if(o.open&&live){g.save();g.globalAlpha=.7;g.setLineDash([2,4]);g.lineWidth=1;g.beginPath();g.moveTo(xl,yO+.5);g.lineTo(PW,yO+.5);g.stroke();g.restore()}
+   if((o.lbl==2||(o.lbl==1&&live))||(o.left&&live)){let t=o.lbl==2||(o.lbl==1&&live)?HT_NM[h]+' '+(up?'\u25B2':'\u25BC'):'';if(o.left&&live){const rem=Math.max(0,q.u+h*60-now);if(rem>0&&rem<=h*60)t+=(t?' ':'')+Math.floor(rem/60)+':'+String(rem%60).padStart(2,'0')+' left'}
+    if(t){g.setLineDash([]);g.fillStyle=color;g.textBaseline='bottom';const ty=top-3-rank*12;g.fillText(t,Math.max(2,xl+2),ty<12?bot+14+rank*12:ty)}}})});
  g.restore()}
 function pmFill(){const p=PM.plan||{pre:{},eod:{}},pr=p.pre||{},ed=p.eod||{};PM.dr=JSON.parse(JSON.stringify(p.draw||[]));DR.sel=null;DR.undo=[];DR.redo=[];DR.draft=null;DR.meas=null;DR.dirty=1;const v=(i,x)=>{if($(i))$(i).value=x||''};v('pm_lvl',pr.levels);v('pm_plan',pr.plan);v('pm_obs',pr.obs);v('pm_what',ed.what);v('pm_concl',ed.concl);v('pm_next',ed.next);
  document.querySelectorAll('#pm_bias button').forEach(b=>b.classList.toggle('on',b.dataset.k==pr.bias));document.querySelectorAll('#pm_fol button').forEach(b=>b.classList.toggle('on',b.dataset.k==ed.followed));
@@ -1653,7 +1730,7 @@ function pmStep(k){let D=pmAdd(PM.date,k);while(pmWk(D))D=pmAdd(D,k);pmGo(D)}
 function pmBuild(){PM.date=pmToday();try{PM.tf=localStorage.pmTf||PM.tf}catch(e){}const ta=(i,l,h,ph)=>`<div class="mu" style="margin:10px 0 4px">${l}</div><textarea id="${i}" oninput="pmDirty()" placeholder="${ph||''}" style="width:100%;height:${h}px;box-sizing:border-box;resize:vertical"></textarea>`;
  $('pm').innerHTML=`<div class="dh2"><div><h2 style="margin:0">Plan: before the NY open, and after the close</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">The latest closed candle on each timeframe, straight from TopstepX. Write your plan and observations before 9:30 New York, then your conclusions at the end of the day. Everything saves by itself.</div></div></div>
  <div class="cd2" style="margin-bottom:14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center"><button onclick="pmStep(-1)">&larr; Previous day</button><b id="pm_dl" style="min-width:150px;text-align:center">${dlab(PM.date)}</b><input type="date" id="pm_d" class="pin" value="${PM.date}" style="width:140px" onchange="pmGo(this.value)"><button onclick="pmStep(1)">Next day &rarr;</button>
- <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Candles up to <select id="pm_a" onchange="PM.asof=this.value;pmBars()"><option value="latest">The latest (now)</option><option value="open">NY open, 9:30</option></select></label><button onclick="pmBars()">Refresh</button><label class="mu" style="flex-direction:row;align-items:center;gap:6px">Live price <select id="pm_ls" onchange="pmLiveSet(this.value)"><option value="0">Off</option><option value="2">every 2 s</option><option value="5">every 5 s</option><option value="10">every 10 s</option><option value="30">every 30 s</option></select></label><span class="chip2" title="Current price"><span class="mu">Price</span> <b id="pm_mini">-</b></span><button id="pm_db" onclick="pmData()">&#9662; Hide data panel</button><span id="pm_s" class="mu"></span><div id="pm_live" style="flex-basis:100%;font-size:12.5px"></div></div>
+ <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Candles up to <select id="pm_a" onchange="PM.asof=this.value;pmBars()"><option value="latest">The latest (now)</option><option value="open">NY open, 9:30</option></select></label><button onclick="pmBars()">Refresh</button><label class="mu" style="flex-direction:row;align-items:center;gap:6px">Live price <select id="pm_ls" onchange="pmLiveSet(this.value)"><option value="0">Off</option><option value="2">every 2 s</option><option value="5">every 5 s</option><option value="10">every 10 s</option><option value="30">every 30 s</option></select></label><span class="chip2" title="Current price"><span class="mu">Price</span> <b id="pm_mini">-</b></span><label class="mu" style="flex-direction:row;align-items:center;gap:6px">Instrument <select id="pm_in" onchange="pmInst(this.value)"><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select></label><button id="pm_db" onclick="pmData()">&#9662; Hide data panel</button><span id="pm_s" class="mu"></span><div id="pm_live" style="flex-basis:100%;font-size:12.5px"></div></div>
  <div id="pm_data"><div id="pm_strip" class="strip" style="margin-top:0"></div><div id="pm_lv" class="strip" style="margin-top:0"></div></div>
  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap"><div id="pm_tf" style="display:flex;gap:6px">${Object.keys(PM_TF).map(k=>`<button data-k="${k}" onclick="pmTf('${k}')">${k}</button>`).join('')}</div><span style="position:relative;margin-left:8px"><button id="pm_vwb" onclick="pmVwTog()">View &#9662;</button><div id="pm_vw" class="cd2" style="display:none;position:absolute;z-index:30;top:36px;left:0;padding:12px 16px;line-height:2;white-space:nowrap"><div class="mu" style="margin-bottom:4px">Show on the chart</div><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_lv" onchange="pmVw()"> Overnight and previous-day levels (purple, orange)</label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_lc" onchange="pmVw()"> Last closed candle line and arrow (blue)</label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_ial" onchange="pmVw()"> Price labels of indicators (boxes on the price scale)</label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_leg" onchange="pmVw()"> Indicator list at the top left (eye icons)</label></div></span><span style="position:relative"><button id="pm_hcb" onclick="htfTog()" title="Show how a 15m or 30m candle forms while you look at a lower timeframe">HTF candles &#9662;</button><div id="pm_hc" class="cd2" style="display:none;position:absolute;z-index:31;top:36px;left:0;padding:12px 16px;width:390px;line-height:1.9;max-height:70vh;overflow:auto"></div></span><button id="pm_nb" onclick="pmNotes()" style="margin-left:auto" title="Open or hide the notes panel (Alt+N)">Notes</button></div>
  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px" class="mu">Drawing colour <input type="color" id="dr_c" value="#4c8dff" onchange="drStyle()" style="width:34px;height:26px;padding:0;border:0;background:none"> <select id="dr_w" onchange="drStyle()"><option value="1">Thin</option><option value="2" selected>Normal</option><option value="3">Thick</option><option value="4">Extra thick</option></select> <select id="dr_l" onchange="drStyle()"><option value="0">Solid</option><option value="1">Dashed</option></select> <button onclick="drCopyPrev()">Copy drawings from my last saved day</button><span>Drawings save with each day's plan. Pick a tool on the left, or press Alt+T for a trend line, Alt+H horizontal line.</span></div>
@@ -1661,7 +1738,7 @@ function pmBuild(){PM.date=pmToday();try{PM.tf=localStorage.pmTf||PM.tf}catch(e)
  <div class="cd2" id="pm_notes" style="flex:0 1 460px;min-width:320px;display:none"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><b>Notes for this day</b><button onclick="pmNotes()">Hide &rsaquo;</button></div><div id="pm_rem"></div><h3 style="font-size:15px;margin:0">Before the NY open</h3><div class="mu" style="margin:8px 0 4px">My bias</div><div id="pm_bias" style="display:flex;gap:6px;flex-wrap:wrap">${PM_BIAS.map(k=>`<button data-k="${k}" onclick="pmPickB('${k}')">${k}</button>`).join('')}</div>${ta('pm_lvl','Key levels I am watching',64,'Support, resistance, where I expect reactions')}${ta('pm_plan','My plan: what I will trade, and what I will NOT trade',110,'If price does X at level Y, I will... I will not trade if...')}${ta('pm_obs','What I observe (structure, overnight, news)',110,'')}<div id="pm_snap"></div>
  <h3 style="font-size:15px;margin:22px 0 0;border-top:1px solid #232938;padding-top:14px">End of the day</h3><div class="mu" style="margin:8px 0 4px">Did I follow my plan?</div><div id="pm_fol" style="display:flex;gap:6px">${PM_FOL.map(k=>`<button data-k="${k}" onclick="pmPickF('${k}')">${k}</button>`).join('')}</div>${ta('pm_what','What happened (observations)',110,'')}${ta('pm_concl','Conclusions: what I did right, what I would change',110,'')}${ta('pm_next','Note to myself for the next session (shown at the top of tomorrow\'s plan)',64,'')}<div id="pm_sv" class="mu" style="margin-top:10px"></div></div></div>
  <div class="cd2" style="margin-top:14px;overflow-x:auto"><h3>Past plans and reviews <span class="mu">(click a day to open it)</span></h3><div id="pm_h"></div></div>`;
- PM.built=1;PM.dr=[];try{PM.nopen=localStorage.pmNo=='1'}catch(e){}try{PM.dh=+localStorage.pmDh||0;const v=JSON.parse(localStorage.pmVw||'null');if(v)Object.assign(PM.vw,v);const e=localStorage.pmLiveS;if(e!=null)PM.lvx.every=+e}catch(e){}$('pm_ls').value=String(PM.lvx.every);pmDataUI();pmVwUI();htfUI();setInterval(()=>{if(HT.o.on&&HT.o.left&&curView=='plan')DR.dirty=1},1000);pmLiveUI();setTimeout(pmLiveRun,3000);pmNoteUI();new ResizeObserver(()=>pmFit()).observe($('pm_wrap'));$('pm_ch').style.height=pmH()+'px';drInit();document.body.insertAdjacentHTML('beforeend',piModalHtml());setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden&&(!PM.lvx.every||Date.now()-PM.lastFull>300000))pmBars()},30000)}
+ PM.built=1;PM.dr=[];try{PM.nopen=localStorage.pmNo=='1'}catch(e){}try{PM.dh=+localStorage.pmDh||0;const v=JSON.parse(localStorage.pmVw||'null');if(v)Object.assign(PM.vw,v);const e=localStorage.pmLiveS;if(e!=null)PM.lvx.every=+e}catch(e){}$('pm_ls').value=String(PM.lvx.every);try{if(INST[localStorage.pmInst])PM.inst=localStorage.pmInst}catch(e){}$('pm_in').value=PM.inst;pmDataUI();pmVwUI();htfUI();setInterval(()=>{if(HT.o.on&&HT.o.left&&curView=='plan')DR.dirty=1},1000);pmLiveUI();setTimeout(pmLiveRun,3000);pmNoteUI();new ResizeObserver(()=>pmFit()).observe($('pm_wrap'));$('pm_ch').style.height=pmH()+'px';drInit();document.body.insertAdjacentHTML('beforeend',piModalHtml());setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden&&(!PM.lvx.every||Date.now()-PM.lastFull>300000))pmBars()},30000)}
 async function showPlan(){setView('plan');if(!PM.built)pmBuild();st('');if(!PI.loaded)piLoad();await pmLoadPlan();if(!PM.sum)pmBars();else pmShow()}
 const pmH=()=>Math.max(560,Math.min(1000,innerHeight-110));
 function pmFit(){if(curView!='plan'||!PM.ch||!$('pm_ch'))return;const w=$('pm_ch').clientWidth;if(w<300)return;$('pm_ch').style.height=pmH()+'px';PM.ch.resize(w,pmH(),true);PI.panes.forEach(p=>p.ch.resize(w,150,true));DR.dirty=1}
@@ -1748,9 +1825,9 @@ function drShape(g,sh,PW,PH,selected){const P=sh.pts.map(drPx);if(!P.length||P.s
  else if(k=='fib'){const x0=Math.min(A.x,B.x),x1=Math.max(A.x,B.x),pa=sh.pts[0][1],pb=sh.pts[1][1];let prev=null;DR_FIB.forEach((l,i)=>{const p=pb+(pa-pb)*l,y=drY(p);if(y==null)return;if(prev!=null){g.fillStyle=drHex(c,i%2?.05:.1);g.fillRect(x0,Math.min(prev,y),x1-x0,Math.abs(y-prev))}prev=y;g.strokeStyle=drHex(c,.9);g.setLineDash([]);g.lineWidth=1;L({x:x0,y},{x:x1,y});g.fillStyle=c;g.fillText(l+'  ('+pmF(p)+')',x0+4,y-8)});g.strokeStyle=drHex(c,.6);g.setLineDash([4,4]);L(A,B)}
  else if(k=='long'||k=='short'){const q=drPos(sh),E=sh.pts[0][1],S=sh.pts[1][1],T=sh.pts[2][1],w=q.x1-q.x0,risk=Math.abs(E-S),rew=Math.abs(T-E),rr=risk?rew/risk:0;g.fillStyle='rgba(38,166,154,.22)';g.fillRect(q.x0,Math.min(q.E.y,q.T.y),w,Math.abs(q.T.y-q.E.y));g.fillStyle='rgba(239,83,80,.22)';g.fillRect(q.x0,Math.min(q.E.y,q.S.y),w,Math.abs(q.S.y-q.E.y));
   g.setLineDash([]);g.lineWidth=1.5;g.strokeStyle='#26a69a';L({x:q.x0,y:q.T.y},{x:q.x1,y:q.T.y});g.strokeStyle='#ef5350';L({x:q.x0,y:q.S.y},{x:q.x1,y:q.S.y});g.strokeStyle='#cfd3dc';L({x:q.x0,y:q.E.y},{x:q.x1,y:q.E.y});g.fillStyle='#cfd3dc';
-  g.fillText(`Target ${pmF(rew)} pts ($${(rew*2).toFixed(0)} per contract)`,q.x0+6,(q.E.y+q.T.y)/2);g.fillText(`Stop ${pmF(risk)} pts ($${(risk*2).toFixed(0)} per contract)   |   Risk : Reward  1 : ${rr.toFixed(2)}`,q.x0+6,(q.E.y+q.S.y)/2);g.fillText(pmF(E),q.x0+6,q.E.y-8)}
+  g.fillText(`Target ${pmF(rew)} pts ($${(rew*INST[PM.inst||'MNQ'].pv).toFixed(0)} per contract)`,q.x0+6,(q.E.y+q.T.y)/2);g.fillText(`Stop ${pmF(risk)} pts ($${(risk*INST[PM.inst||'MNQ'].pv).toFixed(0)} per contract)   |   Risk : Reward  1 : ${rr.toFixed(2)}`,q.x0+6,(q.E.y+q.S.y)/2);g.fillText(pmF(E),q.x0+6,q.E.y-8)}
  else if(k=='measure'){const d=sh.pts[1][1]-sh.pts[0][1],pc=d/sh.pts[0][1]*100,bars=Math.round(drT2L(sh.pts[1][0])-drT2L(sh.pts[0][0])),sec=Math.abs(sh.pts[1][0]-sh.pts[0][0]),tm=sec>=86400?(sec/86400).toFixed(1)+' days':Math.floor(sec/3600)+'h '+Math.round(sec%3600/60)+'m',col=d>=0?'#26a69a':'#ef5350';g.fillStyle=drHex(col,.18);g.strokeStyle=col;g.fillRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(B.x-A.x),Math.abs(B.y-A.y));g.setLineDash([5,4]);g.lineWidth=1;g.strokeRect(Math.min(A.x,B.x),Math.min(A.y,B.y),Math.abs(B.x-A.x),Math.abs(B.y-A.y));
-  const txt=`${d>=0?'+':''}${d.toFixed(2)} pts (${pc.toFixed(2)}%)   $${(d*2).toFixed(0)} per contract   ${Math.abs(bars)} candles   ${tm}`;g.font='bold 12px sans-serif';const tw=g.measureText(txt).width+14,tx=Math.min(Math.max(4,(A.x+B.x)/2-tw/2),PW-tw-4),ty=d>=0?Math.min(A.y,B.y)-24:Math.max(A.y,B.y)+8;g.setLineDash([]);g.fillStyle=col;g.fillRect(tx,ty,tw,20);g.fillStyle='#fff';g.fillText(txt,tx+7,ty+10.5)}
+  const txt=`${d>=0?'+':''}${d.toFixed(2)} pts (${pc.toFixed(2)}%)   $${(d*INST[PM.inst||'MNQ'].pv).toFixed(0)} per contract   ${Math.abs(bars)} candles   ${tm}`;g.font='bold 12px sans-serif';const tw=g.measureText(txt).width+14,tx=Math.min(Math.max(4,(A.x+B.x)/2-tw/2),PW-tw-4),ty=d>=0?Math.min(A.y,B.y)-24:Math.max(A.y,B.y)+8;g.setLineDash([]);g.fillStyle=col;g.fillRect(tx,ty,tw,20);g.fillStyle='#fff';g.fillText(txt,tx+7,ty+10.5)}
  else if(k=='text'){g.font='14px sans-serif';g.fillStyle=c;g.fillText(sh.txt||'',A.x,A.y)}
  else if(k=='brush'){g.beginPath();P.forEach((q,i)=>i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y));g.stroke()}
  if(selected&&k!='measure'){g.setLineDash([]);g.lineWidth=1.5;const hs=(k=='brush')?[P[0],P[P.length-1]]:(k=='hline'||k=='vline'||k=='hray'||k=='text')?[A]:P;for(const q of hs){g.fillStyle='#fff';g.strokeStyle=c;g.beginPath();g.arc(q.x,q.y,5,0,7);g.fill();g.stroke()}}}
@@ -2194,7 +2271,7 @@ function piModalHtml(){return`<div id="pi_modal" style="display:none;position:fi
 try{if(localStorage.winlen)$('winlen').value=localStorage.winlen}catch(e){}
 loadLogs();setView('dash');renderDash();
 /* ===== Replay / backtest: candles come from the saved library (/api/lib_*) ===== */
-var RP={lay:1,tf:'5m',bars:[],i:0,f:0,play:0,speed:60,lib:null,c:[],ch:null,se:null,pl:[],pos:null,trades:[],raf:0,lt:0,stop:0,built:0,ext:0,noMore:0,d0:Infinity,oc:{},poll:null,busy:0,wasRun:0,dset:0,real:null,rl:[]};
+var RP={inst:'MNQ',lay:1,tf:'5m',bars:[],i:0,f:0,play:0,speed:60,lib:null,c:[],ch:null,se:null,pl:[],pos:null,trades:[],raf:0,lt:0,stop:0,built:0,ext:0,noMore:0,d0:Infinity,oc:{},poll:null,busy:0,wasRun:0,dset:0,real:null,rl:[]};
 const RP_TF={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},RP_N={'1m':150,'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},
 RP_SP=[['Real time (1x)',1],['5x',5],['15x',15],['30x',30],['1 minute per second',60],['2 minutes per second',120],['5 minutes per second',300],['15 minutes per second',900],['30 minutes per second',1800],['1 hour per second',3600]],
 RP_DUR=[['No limit','0'],['15 minutes','15'],['30 minutes','30'],['1 hour','60'],['2 hours','120'],['2.5 hours','150'],['4 hours','240'],['Until 4:00 pm New York (cash close)','close'],['Until 5:00 pm New York (day end)','eod']],
@@ -2212,7 +2289,7 @@ RP.P=[0,1,2,3].map(i=>({i,tf:['5m','15m','1h','4h'][i],c:[],d0:Infinity,ch:null,
 function rpLeave(){if(RP&&RP.play)rpPause()}
 function rpSay(m,e){const el=$('rp_msg');if(el){el.textContent=m||'';el.style.color=e?'#ef5350':'#9aa3b8'}}
 function rpAdd(c,x,m){const u=rpU(x.time,m),L=c[c.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close;L.v+=x.volume||0;return c.length-1}c.push({u,open:x.open,high:x.high,low:x.low,close:x.close,v:x.volume||0});return c.length-1}
-function rpPartial(){const x=RP.bars[RP.i];if(!x||RP.f<=0)return null;const tk=v=>Math.round(v*4)/4,f=Math.min(RP.f,.999),P=x.close>=x.open?[x.open,x.low,x.high,x.close]:[x.open,x.high,x.low,x.close],s=f*3,k=Math.min(2,Math.floor(s)),cur=P[k]+(P[k+1]-P[k])*(s-k);let hi=x.open,lo=x.open;for(let j=0;j<=k;j++){hi=Math.max(hi,P[j]);lo=Math.min(lo,P[j])}return{time:x.time,open:x.open,high:Math.max(hi,tk(cur)),low:Math.min(lo,tk(cur)),close:tk(cur),volume:(x.volume||0)*f}}
+function rpPartial(){const x=RP.bars[RP.i];if(!x||RP.f<=0)return null;const T=INST[RP.inst].tick,tk=v=>+(Math.round(v/T)*T).toFixed(4),f=Math.min(RP.f,.999),P=x.close>=x.open?[x.open,x.low,x.high,x.close]:[x.open,x.high,x.low,x.close],s=f*3,k=Math.min(2,Math.floor(s)),cur=P[k]+(P[k+1]-P[k])*(s-k);let hi=x.open,lo=x.open;for(let j=0;j<=k;j++){hi=Math.max(hi,P[j]);lo=Math.min(lo,P[j])}return{time:x.time,open:x.open,high:Math.max(hi,tk(cur)),low:Math.min(lo,tk(cur)),close:tk(cur),volume:(x.volume||0)*f}}
 function rpPart(P){const p=rpPartial();if(!p)return null;const u=rpU(p.time,rpM(P)),L=P.c[P.c.length-1];return L&&L.u==u?{u,open:L.open,high:Math.max(L.high,p.high),low:Math.min(L.low,p.low),close:p.close}:{u,open:p.open,high:p.high,low:p.low,close:p.close}}
 function rpPx(){const p=rpPartial();if(p)return p.close;return RP.i>0&&RP.bars.length?RP.bars[Math.min(RP.i,RP.bars.length)-1].close:null}
 function rpEnsureChart(P){if(P.ch)return;const el=P.el=$('rp_ch'+(P.i||'')),up=$('cup').value,dn=$('cdn').value;el.style.height=rpHP()+'px';P.ch=LightweightCharts.createChart(el,{width:Math.max(300,el.clientWidth||600),height:rpHP(),layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:13},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:84},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:8}});P.se=P.ch.addCandlestickSeries({upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderUpColor:up,borderDownColor:dn,borderVisible:false})}
@@ -2226,7 +2303,7 @@ function rpChk(x,idx,tm){const p=RP.pos;if(!p||idx==p.skip)return;const L=p.side
  if(L){if(p.sl!=null&&x.low<=p.sl)h=[Math.min(p.sl,x.open),'Stop loss'];else if(p.tp!=null&&x.high>=p.tp)h=[p.tp,'Take profit']}
  else{if(p.sl!=null&&x.high>=p.sl)h=[Math.max(p.sl,x.open),'Stop loss'];else if(p.tp!=null&&x.low<=p.tp)h=[p.tp,'Take profit']}
  if(h)rpExit(h[0],h[1],tm)}
-function rpExit(px,why,tm){const p=RP.pos;if(!p)return;const sg=p.side=='L'?1:-1,pts=sg*(px-p.entry),fee=(+$('rp_fee').value||0)*2*p.qty,usd=pts*2*p.qty-fee;RP.trades.push({side:p.side,qty:p.qty,entry:p.entry,exit:px,pts,usd,why,t0:p.t0,t1:tm});RP.pos=null;rpSaveTr();rpLines();rpMarkers();rpTrUI();rpInfo();if(RP.play&&$('rp_stopT').checked&&(why=='Stop loss'||why=='Take profit'))rpPause(why+' hit at '+pmF(px)+'. Paused.')}
+function rpExit(px,why,tm){const p=RP.pos;if(!p)return;const sg=p.side=='L'?1:-1,pts=sg*(px-p.entry),fee=(+$('rp_fee').value||0)*2*p.qty,usd=pts*INST[RP.inst].pv*p.qty-fee;RP.trades.push({inst:RP.inst,side:p.side,qty:p.qty,entry:p.entry,exit:px,pts,usd,why,t0:p.t0,t1:tm});RP.pos=null;rpSaveTr();rpLines();rpMarkers();rpTrUI();rpInfo();if(RP.play&&$('rp_stopT').checked&&(why=='Stop loss'||why=='Take profit'))rpPause(why+' hit at '+pmF(px)+'. Paused.')}
 function rpOrder(side){if(!RP.bars.length||RP.i<1){toast('Press "Start here" first, then you can place paper trades.');return}const px=rpPx(),p=RP.pos;if(p&&p.side==side){toast('You are already '+(side=='L'?'long':'short')+'. Close it first, or press the opposite button to reverse.');return}
  if(p)rpExit(px,'Reversed',rpNow());const q=Math.max(1,Math.floor(+$('rp_q').value||1)),sl=+$('rp_sl').value||0,tp=+$('rp_tp').value||0,sg=side=='L'?1:-1;
  RP.pos={side,qty:q,entry:px,sl:sl>0?px-sg*sl:null,tp:tp>0?px+sg*tp:null,t0:rpNow(),skip:RP.f>0?RP.i:-1};rpLines();rpMarkers();rpTrUI();rpInfo()}
@@ -2248,9 +2325,9 @@ function rpTrUI(){const T=RP.trades,w=T.filter(t=>t.usd>0),l=T.filter(t=>t.usd<=
  $('rp_tr').innerHTML=T.length?`<table class="rt"><tr><th>#</th><th>Time (NY)</th><th>Side</th><th>Entry</th><th>Exit</th><th>Net $</th></tr>${T.slice().reverse().slice(0,200).map((t,k)=>`<tr title="${t.why}"><td>${T.length-k}</td><td>${rpT(t.t0,PM_NY)}</td><td>${t.side=='L'?'L':'S'} ${t.qty}</td><td>${pmF(t.entry)}</td><td>${pmF(t.exit)}</td><td class="${t.usd>=0?'w':'l'}">${rpUsd(t.usd)}</td></tr>`).join('')}</table>`:'<div class="mu">Your paper trades will be listed here. They are saved in this browser.</div>'}
 function rpInfo(){const el=$('rp_info');if(!el)return;const B=RP.bars;if(!B.length){el.innerHTML='<span class="mu">Pick a day and time, then press "Start here".</span>';$('rp_pos').innerHTML='<span class="mu">No open position.</span>';rpPnl();return}
  const t=rpNow(),px=rpPx(),p=RP.pos;el.innerHTML=`<span class="chip2">New York <b>${rpT(t,PM_NY,1)}</b></span><span class="chip2">India <b>${rpT(t,'Asia/Kolkata',1)}</b></span><span class="chip2">Price <b>${pmF(px)}</b></span><span class="chip2">Candles revealed <b>${RP.i}</b> of ${B.length} loaded</span>`;
- if(p){const u=(p.side=='L'?1:-1)*(px-p.entry),usd=u*2*p.qty;$('rp_pos').innerHTML=`<b>${p.side=='L'?'LONG':'SHORT'} ${p.qty}</b> @ ${pmF(p.entry)}<br>Open P&amp;L: <b class="${usd>=0?'w':'l'}">${u.toFixed(2)} pts / ${rpUsd(usd)}</b>${p.sl!=null?'<br>Stop '+pmF(p.sl):''}${p.tp!=null?'<br>Target '+pmF(p.tp):''}`}else $('rp_pos').innerHTML='<span class="mu">No open position.</span>';rpPnl()}
+ if(p){const u=(p.side=='L'?1:-1)*(px-p.entry),usd=u*INST[RP.inst].pv*p.qty;$('rp_pos').innerHTML=`<b>${p.side=='L'?'LONG':'SHORT'} ${p.qty}</b> @ ${pmF(p.entry)}<br>Open P&amp;L: <b class="${usd>=0?'w':'l'}">${u.toFixed(2)} pts / ${rpUsd(usd)}</b>${p.sl!=null?'<br>Stop '+pmF(p.sl):''}${p.tp!=null?'<br>Target '+pmF(p.tp):''}`}else $('rp_pos').innerHTML='<span class="mu">No open position.</span>';rpPnl()}
 /* ----- loading candles from the library ----- */
-async function rpFetch(a,b){const r=await(await fetch('/api/lib_get',{method:'POST',body:JSON.stringify({start:Math.floor(a),end:Math.floor(b)})})).json();if(r.error)throw new Error(r.error);return r.b.map(x=>({time:x[0],open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}))}
+async function rpFetch(a,b){const r=await(await fetch('/api/lib_get',{method:'POST',body:JSON.stringify({start:Math.floor(a),end:Math.floor(b),inst:RP.inst})})).json();if(r.error)throw new Error(r.error);return r.b.map(x=>({time:x[0],open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}))}
 async function rpExtend(){if(RP.ext||RP.noMore||!RP.bars.length)return;RP.ext=1;try{let a=RP.bars[RP.bars.length-1].time+1,got=0;const last=(RP.lib&&RP.lib.last)||0;for(let k=0;k<8&&!got;k++){if(a>last){RP.noMore=1;break}const nb=await rpFetch(a,a+5*86400);if(nb.length){RP.bars=RP.bars.concat(nb);got=1}a+=5*86400}}catch(e){}RP.ext=0}
 async function rpNeed(){if(RP.i>RP.bars.length-600)await rpExtend()}
 async function rpStart(ts0){rpPause();if(RP.busy)return;let ts=ts0;if(typeof ts!='number'){const D=$('rp_d').value,tt=($('rp_t').value||'09:30').split(':').map(Number);if(!D){toast('Pick a day first.');return}ts=pmNyAt(D,tt[0],tt[1]||0)}else{ts=Math.floor(ts/60)*60;$('rp_d').value=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(ts*1000));$('rp_t').value=new Intl.DateTimeFormat('en-GB',{timeZone:PM_NY,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(ts*1000))}RP.busy=1;RP.pbase=RP.trades.length;RP.pk=null;RP.t0=ts;rpSay('Loading candles from your library...');
@@ -2273,24 +2350,28 @@ function rpLoop(ts){if(!RP.play)return;const dt=Math.min(.25,Math.max(0,(ts-RP.l
 async function rpOne(){if(!RP.bars.length){toast('Press "Start here" first.');return}rpPause();await rpNeed();if(RP.i>=RP.bars.length)return;RP.f=0;rpCommitOne();rpPaint();rpInfo()}
 async function rpNext(){if(!RP.bars.length){toast('Press "Start here" first.');return}rpPause();await rpNeed();const B=RP.bars,m=rpM();if(RP.i>=B.length)return;const b=rpU(B[RP.i].time,m);let j=RP.i+1;while(j<B.length&&rpU(B[j].time,m)==b)j++;RP.f=0;while(RP.i<j)rpCommitOne();rpPaint();rpInfo()}
 function rpPrev(){if(!RP.bars.length)return;if(RP.pos){toast('Close your open position first, then you can go back.');return}rpPause();const B=RP.bars,m=rpM();if(RP.i<2)return;const b=rpU(B[RP.i-1].time,m);let j=RP.i-1;while(j>1&&rpU(B[j-1].time,m)==b)j--;RP.i=j;RP.f=0;rpRebuild(false)}
+function rpInstUI(){try{if(INST[localStorage.rpInst]&&!RP.instSet){RP.inst=localStorage.rpInst}}catch(e){}RP.instSet=1;const e=$('rp_in');if(e)e.value=RP.inst;const n=$('rp_pvn');if(n)n.textContent=RP.inst+' = $'+INST[RP.inst].pv+' per point per contract, one tick is '+INST[RP.inst].tick+'.';['rp_sl','rp_tp'].forEach(i=>{const x=$(i);if(x)x.step=INST[RP.inst].tick})}
+function rpInst(v){if(!INST[v]||v==RP.inst)return;rpPause();RP.inst=v;RP.instSet=1;try{localStorage.rpInst=v}catch(e){}RP.lib=null;RP.libSet=0;RP.dset=0;RP.noMore=0;RP.ext=0;RP.bars=[];RP.i=0;RP.f=0;RP.real=null;RP.pos=null;RP.oc={};RP.pk=null;RP.t0=0;
+ if(RP.built){rpInstUI();if(curView=='rp'){rpRebuild(false);rrUI();rpLibStatus()}}}
 function rpTf(k){RP.P[0].tf=k;try{localStorage.rpTf=k}catch(e){}rpTfUI();if(RP.bars.length)rpRebuild(true);rpSpeedUI()}
 function rpTfUI(){document.querySelectorAll('#rp_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==RP.P[0].tf))}
 function rpSpeedSel(v){if(v=='c')return;RP.speed=+v;try{localStorage.rpSp=RP.speed}catch(e){}rpSpeedUI()}
 function rpCandSec(v){v=+v;if(!(v>0))return;RP.speed=Math.min(36000,rpM()*60/v);try{localStorage.rpSp=RP.speed}catch(e){}rpSpeedUI(1)}
 function rpSpeedUI(keep){const s=$('rp_sp'),n=$('rp_cs');if(!s)return;const hit=RP_SP.find(x=>Math.abs(x[1]-RP.speed)<1e-9);s.value=hit?String(hit[1]):'c';if(!keep||document.activeElement!=n)n.value=+(rpM()*60/RP.speed).toFixed(2);$('rp_cl').textContent=RP.P[0].tf}
 /* ----- library status and download ----- */
-async function rpLibStatus(){try{const r=await(await fetch('/api/lib_status',{method:'POST',body:'{}'})).json();if(r.error)throw new Error(r.error);const was=RP.lib&&RP.lib.running;RP.lib=r;RP.noMore=0;rpLibUI();if(!RP.dset&&r.last){RP.dset=1;$('rp_d').value=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(r.last*1000))}clearTimeout(RP.poll);if(r.running)RP.poll=setTimeout(rpLibStatus,2000)}catch(e){const el=$('rp_lib');if(el)el.innerHTML='<span style="color:#ef5350">Could not read the library: '+esc(e.message)+'</span>'}return RP.lib}
-function rpLibUI(){const L=RP.lib,el=$('rp_lib');if(!el||!L)return;const n=(L.list||[]).length;let h=L.first?`<b>${n}</b> days saved, from <b>${rpD(L.first)}</b> to <b>${rpD(L.last)}</b>. Newest candle: ${rpT(L.last,'Asia/Kolkata')} India time / ${rpT(L.last,PM_NY)} New York.`:'<b>Your library is empty.</b> Choose how far back to start and press Download.';
+async function rpLibStatus(){try{const r=await(await fetch('/api/lib_status',{method:'POST',body:JSON.stringify({inst:RP.inst})})).json();if(r.error)throw new Error(r.error);const was=RP.lib&&RP.lib.running;RP.lib=r;RP.noMore=0;rpLibUI();if(!RP.dset&&r.last){RP.dset=1;$('rp_d').value=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(r.last*1000))}clearTimeout(RP.poll);if(r.running)RP.poll=setTimeout(rpLibStatus,2000)}catch(e){const el=$('rp_lib');if(el)el.innerHTML='<span style="color:#ef5350">Could not read the library: '+esc(e.message)+'</span>'}return RP.lib}
+function rpLibUI(){const L=RP.lib,el=$('rp_lib');if(!el||!L)return;const n=(L.list||[]).length;let h=L.first?`<b>${n}</b> days saved, from <b>${rpD(L.first)}</b> to <b>${rpD(L.last)}</b>. Newest candle: ${rpT(L.last,'Asia/Kolkata')} India time / ${rpT(L.last,PM_NY)} New York.`:'<b>Your ${RP.inst} library is empty.</b> Choose how far back to start and press Download.';
  if(L.running)h+=` <span style="color:#ffb74d">Working: ${esc(L.msg)} (${L.saved} new candles so far)</span>`;else if(L.err)h+=` <span style="color:#ef5350">${esc(L.err)}</span>`;else if(L.msg)h+=` <span class="mu">${esc(L.msg)}</span>`;el.innerHTML=h;$('rp_sy').disabled=!!L.running;const ls=$('rp_ls');if(ls)ls.textContent=L.running?'- downloading...':L.first?'- '+n+' days, newest '+rpT(L.last,PM_NY):'- empty';if(!RP.libSet){RP.libSet=1;let pref=null;try{pref=localStorage.rpLib}catch(e){}rpLibTog(pref!=null?pref=='1':!L.first)}}
-async function rpSync(days){if(needLogin()){needKey();return}try{const r=await(await fetch('/api/lib_sync',{method:'POST',body:JSON.stringify({days,username:$('u').value.trim(),apiKey:$('k').value.trim()})})).json();if(r.error){const el=$('rp_lib');if(el)el.innerHTML='<span style="color:#ef5350">'+esc(r.error)+'</span>';return}RP.wasRun=1;await rpLibStatus()}catch(e){toast('Could not start the download: '+e.message)}}
+async function rpSync(days){if(needLogin()){needKey();return}try{const r=await(await fetch('/api/lib_sync',{method:'POST',body:JSON.stringify({days,inst:RP.inst,username:$('u').value.trim(),apiKey:$('k').value.trim()})})).json();if(r.error){const el=$('rp_lib');if(el)el.innerHTML='<span style="color:#ef5350">'+esc(r.error)+'</span>';return}RP.wasRun=1;await rpLibStatus()}catch(e){toast('Could not start the download: '+e.message)}}
 
 /* ----- replay my real trades ----- */
 function rrSrcs(){const o=[];if(typeof trades!='undefined'&&trades.length)o.push(['__cur','Currently open log ('+trades.length+' trades)',trades]);Object.keys(cmp.data||{}).sort().forEach(n=>o.push(['a:'+n,n+' ('+cmp.data[n].length+' trades)',cmp.data[n]]));return o}
 function rrUI(){const el=$('rr_src');if(!el)return;const o=rrSrcs(),v=el.value;el.innerHTML=o.length?o.map(x=>`<option value="${esc(x[0])}">${esc(x[1])}</option>`).join(''):'<option value="">No trades loaded yet</option>';if(o.some(x=>x[0]==v))el.value=v;rrDays();rhLoad().then(()=>{rrList();rhUI()})}
-function rrTr(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value);return o?o[2]:[]}
+function rrTr(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value);return o?o[2].filter(t=>iRoot(t.sym)==RP.inst):[]}
+function rrEmpty(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value),a=o?o[2]:[];if(!a.length)return 'Load a trade CSV or open a saved log (Saved logs, top right) and your days will appear here.';const c={};a.forEach(t=>{const q=iRoot(t.sym);c[q]=(c[q]||0)+1});return 'This log has no '+RP.inst+' trades. It has '+Object.keys(c).map(q=>q+': '+c[q]).join(', ')+'. Change the Instrument at the top of this page to replay those.'}
 function rrDays(){const T=rrTr(),m={};T.forEach(t=>{(m[t.day]??=[]).push(t)});const ds=Object.keys(m).sort().reverse(),el=$('rr_day'),v=el.value;el.innerHTML=ds.length?ds.map(d=>{const n=m[d].reduce((a,t)=>a+net(t),0);return `<option value="${d}">${dlab(d)}: ${m[d].length} trades, ${rpUsd(n)}</option>`}).join(''):'<option value="">-</option>';if(ds.includes(v))el.value=v;rrList()}
 function rrDayTr(){const d=$('rr_day').value;return rrTr().filter(t=>t.day==d).sort((a,b)=>a.et-b.et)}
-function rrList(){const el=$('rr_list');if(!el)return;const L=rrDayTr();if(!L.length){el.innerHTML='<div class="mu">Load a trade CSV or open a saved log (Saved logs, top right) and your days will appear here.</div>';return}
+function rrList(){const el=$('rr_list');if(!el)return;const L=rrDayTr();if(!L.length){el.innerHTML='<div class="mu">'+rrEmpty()+'</div>';return}
  const now=RP.real&&RP.bars.length?rpNow():0,live=RP.real&&L.length&&RP.real.list[0]===L[0];let tot=0;
  el.innerHTML=`<table class="rt"><tr><th>#</th><th>Time (NY)</th><th>Side</th><th>Entry</th><th>Exit</th><th>Result</th><th title="Tag habits">Tag</th><th></th></tr>${L.map((t,k)=>{const st=!live?'':now<t.et?'Upcoming':now<t.xt?'Open':'Closed',done=st=='Closed';if(done)tot+=net(t);const hc=rhCount(t);return `<tr${RH.sel===t?' style="background:#1a2235"':''}><td>${k+1}</td><td>${rpT(t.et,PM_NY)}</td><td>${t.long?'L':'S'} ${t.size}</td><td>${pmF(t.ep)}</td><td>${pmF(t.xp)}</td><td class="${done?(net(t)>=0?'w':'l'):'mu'}" title="${st}">${!live?rpUsd(net(t)):done?rpUsd(net(t)):st=='Open'?'Open':'...'}</td><td><button onclick="rhOpen(${k})" title="Tag habits for this trade" style="padding:2px 7px;${hc?'color:#26a69a;border-color:#26a69a':''}">${hc?'&#10003; '+hc:'&#9873;'}</button></td><td><button onclick="rrStartTrade(${k})" title="Replay this trade">&#9654;</button></td></tr>`}).join('')}</table>${live?`<div class="mu" style="margin-top:6px">Result so far (closed trades only): <b class="${tot>=0?'w':'l'}">${rpUsd(tot)}</b></div>`:''}`}
 var RH={nc:{},sel:null,own:[]};try{RH.own=JSON.parse(localStorage.rhOwn||'[]')}catch(e){}
@@ -2339,8 +2420,8 @@ function rpMk(k){RP.mo[k]=RP.mo[k]?0:1;try{localStorage.rpMk=JSON.stringify(RP.m
 function rpMkUI(){['tr','num','ln'].forEach(k=>{const b=$('rp_mk_'+k);if(b)b.classList.toggle('on',!!RP.mo[k])})}
 function rpPnlChart(){if(RP.pch)return RP.pch;const el=$('rp_pc');if(!el||el.clientWidth<100)return null;const ch=LightweightCharts.createChart(el,{width:el.clientWidth,height:110,layout:{background:{color:'rgba(0,0,0,0)'},textColor:'#9aa3b8',fontSize:11},grid:{vertLines:{visible:false},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:64,borderVisible:false},timeScale:{timeVisible:true,secondsVisible:false,borderVisible:false},handleScroll:false,handleScale:false});
  RP.pch={ch,real:ch.addBaselineSeries({baseValue:{type:'price',price:0},topLineColor:'#26a69a',topFillColor1:'rgba(38,166,154,.30)',topFillColor2:'rgba(38,166,154,.02)',bottomLineColor:'#ef5350',bottomFillColor1:'rgba(239,83,80,.02)',bottomFillColor2:'rgba(239,83,80,.30)',lineWidth:2,priceLineVisible:false}),paper:ch.addLineSeries({color:'#4c8dff',lineWidth:2,priceLineVisible:false})};return RP.pch}
-function rpPnl(){const el=$('rp_pt');if(!el)return;const R=RP.real,B=RP.bars;let rc=[],ru=0;if(R&&B.length){rc=R.ev.slice(0,R.k).filter(e=>e.type=='out').map(e=>e.t);const px=rpPx(),t=rpNow();R.list.filter(x=>x.et<=t&&x.xt>t).forEach(x=>{ru+=(px-x.ep)*(x.long?1:-1)*2*(+x.size||1)})}
- const pl=RP.trades.slice(RP.pbase||0);let pu=0;if(RP.pos&&B.length)pu=(RP.pos.side=='L'?1:-1)*(rpPx()-RP.pos.entry)*2*RP.pos.qty;
+function rpPnl(){const el=$('rp_pt');if(!el)return;const R=RP.real,B=RP.bars;let rc=[],ru=0;if(R&&B.length){rc=R.ev.slice(0,R.k).filter(e=>e.type=='out').map(e=>e.t);const px=rpPx(),t=rpNow();R.list.filter(x=>x.et<=t&&x.xt>t).forEach(x=>{ru+=(px-x.ep)*(x.long?1:-1)*iPv(x)*(+x.size||1)})}
+ const pl=RP.trades.slice(RP.pbase||0);let pu=0;if(RP.pos&&B.length)pu=(RP.pos.side=='L'?1:-1)*(rpPx()-RP.pos.entry)*INST[RP.inst].pv*RP.pos.qty;
  const key=rc.length+'|'+pl.length+'|'+Math.round(ru)+'|'+Math.round(pu)+'|'+!!R+!!RP.pos;if(key==RP.pk)return;
  const C=rpPnlChart();if(!C){return}RP.pk=key;
  const sum=a=>a.reduce((x,y)=>x+y,0),f=v=>`<b class="${v>=0?'w':'l'}">${v>0?'+':''}${rpUsd(v)}</b>`,blk=(t,tot,n,of,open)=>`<div><div class="mu">${t}</div><div style="font-size:20px;line-height:1.3">${f(tot)}</div><div class="mu">${n}${of?' of '+of:''} closed | open ${f(open)}</div></div>`;
@@ -2350,13 +2431,13 @@ function rpPnl(){const el=$('rp_pt');if(!el)return;const R=RP.real,B=RP.bars;let
  C.real.setData(R?series(rc.map(t=>[t.xt,net(t)]),ru):[]);C.paper.setData(pl.length||RP.pos?series(pl.map(t=>[t.t1,t.usd]),pu):[]);C.ch.timeScale().fitContent()}
 /* ----- page ----- */
 function rpBuild(){RP.built=1;try{if(localStorage.rpTf&&RP_TF[localStorage.rpTf])RP.P[0].tf=localStorage.rpTf;const t4=JSON.parse(localStorage.rpTf4||'null');if(t4&&t4.length==4&&t4.every(k=>RP_TF[k]))t4.forEach((k,i)=>RP.P[i].tf=k);RP.lay=localStorage.rpLy=='4'?4:1;if(+localStorage.rpSp>0)RP.speed=+localStorage.rpSp;RP.trades=JSON.parse(localStorage.rpTr||'[]')}catch(e){}
- $('rp').innerHTML=`<div class="dh2"><div><h2 style="margin:0;font-size:20px">Replay: practise and backtest on your own candle library</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">Every 1-minute MNQ candle from TopstepX is saved in your own library and keeps growing. Pick a day and a time (New York time), press Play, and the market unfolds candle by candle. Change the timeframe at any moment, and take paper trades to test an idea.</div></div></div>
+ $('rp').innerHTML=`<div class="dh2"><div><h2 style="margin:0;font-size:20px">Replay: practise and backtest on your own candle library <select id="rp_in" onchange="rpInst(this.value)" title="Instrument to replay" style="margin-left:12px;font-size:14px"><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select></h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">Every 1-minute candle from TopstepX (MNQ, MES or MGC, one library each) is saved in your own library and keeps growing. Pick a day and a time (New York time), press Play, and the market unfolds candle by candle. Change the timeframe at any moment, and take paper trades to test an idea.</div></div></div>
  <div id="rp_info" class="strip" style="margin-top:0;margin-bottom:8px"></div>
  <div id="rp_pnl" class="cd2" style="padding:8px 16px;margin-bottom:10px;display:flex;gap:26px;align-items:center;flex-wrap:wrap;min-height:120px"><div id="rp_pt" style="display:flex;gap:26px;align-items:center;flex-wrap:wrap;min-width:240px"></div><div id="rp_pc" style="flex:1 1 320px;min-width:260px;height:110px"></div></div>
  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0;position:relative"><div id="rp_grid" style="display:grid;grid-template-columns:1fr;gap:8px">${[0,1,2,3].map(i=>`<div id="rp_pn${i}" style="position:relative;min-width:0;${i?'display:none':''}"><div id="rp_ch${i||''}" style="width:100%;height:560px"></div><select id="rp_ps${i}" onchange="rpPaneTf(${i},this.value)" title="Timeframe of this chart" style="display:none;position:absolute;left:8px;top:6px;z-index:6;padding:3px 6px">${Object.keys(RP_TF).map(k=>`<option>${k}</option>`).join('')}</select></div>`).join('')}</div><button id="rp_dk" onclick="rpDock(1)" style="display:none;position:absolute;right:96px;top:8px;z-index:6" title="Show the trades panel (T)">&lsaquo; Trades panel</button></div>
  <div id="rp_dock" style="flex:0 0 400px;max-width:100%;display:flex;flex-direction:column;gap:12px;overflow:auto"><div class="cd2" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between"><b>Trades panel</b><button onclick="rpDock(0)" title="Hide the panel (T)">Hide &rsaquo;</button></div>
  <div class="cd2"><h3>Paper trading</h3><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label class="mu">Contracts<input id="rp_q" type="number" min="1" value="1" class="pin" style="width:100%;box-sizing:border-box"></label><label class="mu">Fee per side $<input id="rp_fee" type="number" min="0" step="0.01" value="0" class="pin" style="width:100%;box-sizing:border-box"></label><label class="mu">Stop (points)<input id="rp_sl" type="number" min="0" step="0.25" placeholder="none" class="pin" style="width:100%;box-sizing:border-box"></label><label class="mu">Target (points)<input id="rp_tp" type="number" min="0" step="0.25" placeholder="none" class="pin" style="width:100%;box-sizing:border-box"></label></div>
- <div style="display:flex;gap:8px;margin-top:12px"><button onclick="rpOrder('L')" style="flex:1;background:#1d6f63;border-color:#1d6f63">Buy</button><button onclick="rpOrder('S')" style="flex:1;background:#a83a39;border-color:#a83a39">Sell</button><button onclick="rpFlat()" style="flex:1">Close</button></div><div id="rp_pos" style="margin-top:12px;line-height:1.6;font-size:13px"></div><div class="mu" style="margin-top:6px;font-size:11px">MNQ = $2 per point per contract. If a stop and a target are both touched inside one minute, the stop is counted first.</div>
+ <div style="display:flex;gap:8px;margin-top:12px"><button onclick="rpOrder('L')" style="flex:1;background:#1d6f63;border-color:#1d6f63">Buy</button><button onclick="rpOrder('S')" style="flex:1;background:#a83a39;border-color:#a83a39">Sell</button><button onclick="rpFlat()" style="flex:1">Close</button></div><div id="rp_pos" style="margin-top:12px;line-height:1.6;font-size:13px"></div><div class="mu" style="margin-top:6px;font-size:11px"><span id="rp_pvn"></span> If a stop and a target are both touched inside one minute, the stop is counted first.</div>
  <h3 style="margin-top:16px">Results</h3><div id="rp_res" style="line-height:1.7;font-size:13px"></div><button onclick="rpClear()" style="margin-top:10px">Clear results</button></div>
  <div class="cd2"><h3>My real trades <span class="mu" style="font-weight:400">(choose the day in the box further down)</span></h3><div id="rr_list"></div><div id="rr_tag"></div></div>
  <div class="cd2"><h3>Paper trades</h3><div id="rp_tr"></div></div></div></div>
@@ -2369,7 +2450,7 @@ function rpBuild(){RP.built=1;try{if(localStorage.rpTf&&RP_TF[localStorage.rpTf]
  <div class="cd2" style="margin-bottom:12px"><h3 style="cursor:pointer;margin:0;display:flex;gap:10px;align-items:center" onclick="rpLibTog()" title="Show or hide the library"><span id="rp_lt">&#9662;</span>Candle library <span id="rp_ls" class="mu" style="font-weight:400"></span></h3><div id="rp_lb" style="margin-top:10px"><div id="rp_lib" class="mu" style="line-height:1.7">Reading...</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px"><label class="mu" style="flex-direction:row;display:flex;align-items:center;gap:6px">Go back as far as <select id="rp_back"><option value="30">1 month</option><option value="90" selected>3 months</option><option value="180">6 months</option><option value="365">1 year</option><option value="730">2 years (as much as TopstepX has)</option></select></label><button id="rp_sy" onclick="rpSync(+$('rp_back').value)">Download / update library</button><span class="mu">Newer candles are added by themselves every 10 minutes while the app is running, and each time you open this tab.</span></div></div></div>`;
  $('rp_du').value='0';try{RP.dock=localStorage.rpDock!='0'}catch(e){RP.dock=true}try{const m=JSON.parse(localStorage.rpMk||'null');if(m)RP.mo=Object.assign(RP.mo,m)}catch(e){}rpMkUI();rpDockUI();rpLibUI();rpTfUI();rpLayUI();rpSpeedUI();rpInfo();rpTrUI();new ResizeObserver(()=>rpFit()).observe($('right'))}
 function rpFit(){if(curView!='rp')return;if(RP.pch){const e=$('rp_pc');if(e&&e.clientWidth>100)RP.pch.ch.resize(e.clientWidth,110)}for(const P of rpAct()){const el=$('rp_ch'+(P.i||''));if(!P.ch||!el)continue;const w=el.clientWidth;if(w<200)continue;el.style.height=rpHP()+'px';P.ch.resize(w,rpHP(),true)}}
-async function showReplay(){setView('rp');if(!RP.built)rpBuild();st('');setTimeout(rpFit,30);rrUI();if(!cmp.data)loadAccts().then(rrUI);const L=await rpLibStatus();if(L&&L.first&&!L.running&&Date.now()/1000-(L.scanned||L.last||0)>900&&!needLogin())rpSync(0)}
+async function showReplay(){setView('rp');if(!RP.built)rpBuild();rpInstUI();st('');setTimeout(rpFit,30);rrUI();if(!cmp.data)loadAccts().then(rrUI);const L=await rpLibStatus();if(L&&L.first&&!L.running&&Date.now()/1000-(L.scanned||L.last||0)>900&&!needLogin())rpSync(0)}
 window.addEventListener('keydown',e=>{if(curView!='rp'||e.altKey||e.ctrlKey||e.metaKey)return;const tg=e.target.tagName||'';if(['INPUT','TEXTAREA','SELECT'].includes(tg))return;const k=e.key,go=f=>{e.preventDefault();if(tg=='BUTTON')e.target.blur();f()};
  if(k==' ')go(rpToggle);else if(k=='ArrowRight')go(e.shiftKey?rpOne:rpNext);else if(k=='ArrowLeft')go(rpPrev);else if(k=='b'||k=='B')go(()=>rpOrder('L'));else if(k=='s'||k=='S')go(()=>rpOrder('S'));else if(k=='x'||k=='X')go(rpFlat);else if(k=='t'||k=='T')go(()=>rpDock());else if(k=='4')go(()=>rpLay(4));else if(k=='1')go(()=>rpLay(1))});
 </script></body></html>"""
@@ -2389,7 +2470,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v52 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v54 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
