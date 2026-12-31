@@ -752,7 +752,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v54</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v56</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -819,7 +819,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><select id="instsel" onchange="setInstSel(this.value)" title="Show the trades of one instrument only"><option value="all">All instruments</option><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v54</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v56</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -2371,9 +2371,17 @@ function rrTr(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value);return o?o[2].
 function rrEmpty(){const o=rrSrcs().find(x=>x[0]==$('rr_src').value),a=o?o[2]:[];if(!a.length)return 'Load a trade CSV or open a saved log (Saved logs, top right) and your days will appear here.';const c={};a.forEach(t=>{const q=iRoot(t.sym);c[q]=(c[q]||0)+1});return 'This log has no '+RP.inst+' trades. It has '+Object.keys(c).map(q=>q+': '+c[q]).join(', ')+'. Change the Instrument at the top of this page to replay those.'}
 function rrDays(){const T=rrTr(),m={};T.forEach(t=>{(m[t.day]??=[]).push(t)});const ds=Object.keys(m).sort().reverse(),el=$('rr_day'),v=el.value;el.innerHTML=ds.length?ds.map(d=>{const n=m[d].reduce((a,t)=>a+net(t),0);return `<option value="${d}">${dlab(d)}: ${m[d].length} trades, ${rpUsd(n)}</option>`}).join(''):'<option value="">-</option>';if(ds.includes(v))el.value=v;rrList()}
 function rrDayTr(){const d=$('rr_day').value;return rrTr().filter(t=>t.day==d).sort((a,b)=>a.et-b.et)}
-function rrList(){const el=$('rr_list');if(!el)return;const L=rrDayTr();if(!L.length){el.innerHTML='<div class="mu">'+rrEmpty()+'</div>';return}
- const now=RP.real&&RP.bars.length?rpNow():0,live=RP.real&&L.length&&RP.real.list[0]===L[0];let tot=0;
- el.innerHTML=`<table class="rt"><tr><th>#</th><th>Time (NY)</th><th>Side</th><th>Entry</th><th>Exit</th><th>Result</th><th title="Tag habits">Tag</th><th></th></tr>${L.map((t,k)=>{const st=!live?'':now<t.et?'Upcoming':now<t.xt?'Open':'Closed',done=st=='Closed';if(done)tot+=net(t);const hc=rhCount(t);return `<tr${RH.sel===t?' style="background:#1a2235"':''}><td>${k+1}</td><td>${rpT(t.et,PM_NY)}</td><td>${t.long?'L':'S'} ${t.size}</td><td>${pmF(t.ep)}</td><td>${pmF(t.xp)}</td><td class="${done?(net(t)>=0?'w':'l'):'mu'}" title="${st}">${!live?rpUsd(net(t)):done?rpUsd(net(t)):st=='Open'?'Open':'...'}</td><td><button onclick="rhOpen(${k})" title="Tag habits for this trade" style="padding:2px 7px;${hc?'color:#26a69a;border-color:#26a69a':''}">${hc?'&#10003; '+hc:'&#9873;'}</button></td><td><button onclick="rrStartTrade(${k})" title="Replay this trade">&#9654;</button></td></tr>`}).join('')}</table>${live?`<div class="mu" style="margin-top:6px">Result so far (closed trades only): <b class="${tot>=0?'w':'l'}">${rpUsd(tot)}</b></div>`:''}`}
+const RRC={};
+function rrAll(){const T=rrTr(),ds=[...new Set(T.map(t=>t.day))].sort().reverse();return ds.flatMap(d=>T.filter(t=>t.day==d).sort((a,b)=>a.et-b.et))}
+function rrTogDay(d){const sel=$('rr_day').value,cur=RRC[d]===undefined?d==sel:RRC[d];RRC[d]=!cur;rrList()}
+function rrPickDay(d){$('rr_day').value=d;RRC[d]=true;rrList()}
+function rrList(){const el=$('rr_list');if(!el)return;const A=rrAll();if(!A.length){el.innerHTML='<div class="mu">'+rrEmpty()+'</div>';return}
+ const now=RP.real&&RP.bars.length?rpNow():0,sel=$('rr_day').value,days=[...new Set(A.map(t=>t.day))];let h='';
+ days.forEach(d=>{const L=A.filter(t=>t.day==d),live=!!(RP.real&&RP.real.list[0]===L[0]),open=RRC[d]===undefined?d==sel:RRC[d],dn=L.reduce((a,t)=>a+net(t),0),wn=L.filter(t=>net(t)>0).length;let tot=0;
+  h+=`<div style="margin-top:8px;border:1px solid #232938;border-radius:8px;overflow:hidden"><div onclick="rrTogDay('${d}')" style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:${d==sel?'#1a2235':'#141823'};cursor:pointer"><span>${open?'&#9662;':'&#9656;'}</span><b>${dlab(d)}</b><span class="mu">${L.length} trade${L.length>1?'s':''}, ${wn} won</span><span class="${dn>=0?'w':'l'}" style="margin-left:auto"><b>${rpUsd(dn)}</b></span><button onclick="event.stopPropagation();rrPickDay('${d}');rrStartDay()" title="Replay this whole day" style="padding:2px 8px">&#9654; Day</button></div>`;
+  if(open){h+=`<table class="rt"><tr><th>#</th><th>Time (NY)</th><th>Side</th><th>Entry</th><th>Exit</th><th>Result</th><th title="Tag habits">Tag</th><th></th></tr>${L.map((t,k)=>{const g=A.indexOf(t),st=!live?'':now<t.et?'Upcoming':now<t.xt?'Open':'Closed',done=st=='Closed';if(done)tot+=net(t);const hc=rhCount(t);return `<tr${RH.sel===t?' style="background:#1a2235"':''}><td>${k+1}</td><td>${rpT(t.et,PM_NY)}</td><td>${t.long?'L':'S'} ${t.size}</td><td>${pmF(t.ep)}</td><td>${pmF(t.xp)}</td><td class="${done?(net(t)>=0?'w':'l'):'mu'}" title="${st}">${!live?rpUsd(net(t)):done?rpUsd(net(t)):st=='Open'?'Open':'...'}</td><td><button onclick="rhOpen(${g})" title="Tag habits for this trade" style="padding:2px 7px;${hc?'color:#26a69a;border-color:#26a69a':''}">${hc?'&#10003; '+hc:'&#9873;'}</button></td><td><button onclick="rrStartTrade(${g})" title="Replay this trade">&#9654;</button></td></tr>`}).join('')}</table>${live?`<div class="mu" style="margin:6px 10px">Result so far (closed trades only): <b class="${tot>=0?'w':'l'}">${rpUsd(tot)}</b></div>`:''}`}
+  h+='</div>'});
+ el.innerHTML=h}
 var RH={nc:{},sel:null,own:[]};try{RH.own=JSON.parse(localStorage.rhOwn||'[]')}catch(e){}
 const HAB_G=[['Location',['Sold near support','Bought near resistance']],['Entry basis',['Entry on 1m candle','Entry on 5m candle','Traded on 5m candle close','Traded on 15m candle close','Traded on 30m candle close']],['Take profit',['TP near 5m candle open/close','TP near 15m candle open/close','TP near 30m candle open/close']],['Stop loss',['Wrong SL','Tight SL','Bigger SL']]];
 const habAll=()=>HAB_G.flatMap(g=>g[1]).concat(RH.own);
@@ -2383,7 +2391,7 @@ async function rhLoad(){const f=rhFolder();if(!f||f==csvName||RH.nc[f])return;tr
 function rhTags(t,f){const n=rhNotes(f===undefined?rhFolder():f)[nk(t)],A=habAll();return n&&n.tags?n.tags.filter(g=>A.includes(g)):[]}
 function rhCount(t){return rhTags(t).length}
 function rhOpenT(t){RH.sel=t;rhLoad().then(()=>{rhUI();rrList()})}
-function rhOpen(k){const t=rrDayTr()[k];if(!t)return;if(RH.sel===t){RH.sel=null;rhUI();rrList();return}rhOpenT(t)}
+function rhOpen(k){const t=rrAll()[k];if(!t)return;if(RH.sel===t){RH.sel=null;rhUI();rrList();return}rhOpenT(t)}
 async function rhTog(g){const t=RH.sel,f=rhFolder();if(!t||!f){toast('Open a log first.');return}await rhLoad();const N=f==csvName?notes:(RH.nc[f]??={}),k=nk(t),n=N[k]??={text:'',tags:[]};n.tags=n.tags.includes(g)?n.tags.filter(x=>x!=g):[...n.tags,g];const out={text:n.text||'',tags:n.tags};if(!out.text&&!out.tags.length)delete N[k];
  rhUI();rrList();rpMarkers();try{await fetch('/api/notes_set',{method:'POST',body:JSON.stringify({folder:f,key:k,note:out})})}catch(e){toast('Could not save the tag. Check your connection.')}}
 function rhAdd(){const i=$('rh_in');if(!i)return;const g=i.value.replace(/[<>&"'\\`$]/g,'').trim().slice(0,40);if(!g)return;if(!habAll().includes(g)&&!TAGS.includes(g)){RH.own.push(g);try{localStorage.rhOwn=JSON.stringify(RH.own)}catch(e){}}i.value='';rhTog2(g)}
@@ -2402,7 +2410,7 @@ function rhUI(){const el=$('rr_tag');if(!el)return;const T=rrTr(),f=rhFolder();i
 function rrLead(first){const v=$('rr_lead').value;if(v=='open'){const o=pmNyAt(new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date(first.et*1000)),9,30);return Math.min(o,first.et-30*60)}return first.et-(+v)*60}
 function rrBegin(L,first){RP.real={list:L,k:0,ev:L.flatMap(t=>[{ts:t.et,type:'in',t},{ts:t.xt,type:'out',t}]).sort((a,b)=>a.ts-b.ts||(a.type=='in'?-1:1))};return rpStart(rrLead(first))}
 async function rrStartDay(){const L=rrDayTr();if(!L.length){toast('Choose a day that has trades.');return}await rrBegin(L,L[0]);rrList()}
-async function rrStartTrade(k){const L=rrDayTr();if(!L[k])return;await rrBegin(L,L[k]);rrList()}
+async function rrStartTrade(k){const t=rrAll()[k];if(!t)return;$('rr_day').value=t.day;RRC[t.day]=true;await rrBegin(rrDayTr(),t);rrList()}
 function rrOff(){RP.real=null;rpRealDraw();rrList()}
 function rpRealSync(){const R=RP.real;if(!R)return rpRealDraw();const t=rpNow();R.k=0;while(R.k<R.ev.length&&R.ev[R.k].ts<=t)R.k++;rpRealDraw()}
 function rpRealDraw(){const R=RP.real;for(const P of rpAct()){if(!P.se)continue;P.rl.forEach(l=>{try{P.se.removePriceLine(l)}catch(e){}});P.rl=[];if(R&&RP.bars.length){const t=rpNow();R.list.filter(x=>x.et<=t&&x.xt>t).forEach(x=>P.rl.push(P.se.createPriceLine({price:x.ep,color:'#ffb74d',lineStyle:2,lineWidth:1,title:'Me '+(x.long?'Long ':'Short ')+x.size})))}}rpMarkers();rrList()}
@@ -2421,13 +2429,13 @@ function rpMkUI(){['tr','num','ln'].forEach(k=>{const b=$('rp_mk_'+k);if(b)b.cla
 function rpPnlChart(){if(RP.pch)return RP.pch;const el=$('rp_pc');if(!el||el.clientWidth<100)return null;const ch=LightweightCharts.createChart(el,{width:el.clientWidth,height:110,layout:{background:{color:'rgba(0,0,0,0)'},textColor:'#9aa3b8',fontSize:11},grid:{vertLines:{visible:false},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:64,borderVisible:false},timeScale:{timeVisible:true,secondsVisible:false,borderVisible:false},handleScroll:false,handleScale:false});
  RP.pch={ch,real:ch.addBaselineSeries({baseValue:{type:'price',price:0},topLineColor:'#26a69a',topFillColor1:'rgba(38,166,154,.30)',topFillColor2:'rgba(38,166,154,.02)',bottomLineColor:'#ef5350',bottomFillColor1:'rgba(239,83,80,.02)',bottomFillColor2:'rgba(239,83,80,.30)',lineWidth:2,priceLineVisible:false}),paper:ch.addLineSeries({color:'#4c8dff',lineWidth:2,priceLineVisible:false})};return RP.pch}
 function rpPnl(){const el=$('rp_pt');if(!el)return;const R=RP.real,B=RP.bars;let rc=[],ru=0;if(R&&B.length){rc=R.ev.slice(0,R.k).filter(e=>e.type=='out').map(e=>e.t);const px=rpPx(),t=rpNow();R.list.filter(x=>x.et<=t&&x.xt>t).forEach(x=>{ru+=(px-x.ep)*(x.long?1:-1)*iPv(x)*(+x.size||1)})}
- const pl=RP.trades.slice(RP.pbase||0);let pu=0;if(RP.pos&&B.length)pu=(RP.pos.side=='L'?1:-1)*(rpPx()-RP.pos.entry)*INST[RP.inst].pv*RP.pos.qty;
+ const dk=t=>new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date((t+21600)*1000)),cd=R&&R.list.length?dk(R.list[0].et):(B.length?dk(rpNow()):''),dEnd=cd?pmNyAt(cd,18,0):0,pl=RP.trades.slice(RP.pbase||0).filter(t=>!cd||dk(t.t1)==cd);let pu=0;if(RP.pos&&B.length)pu=(RP.pos.side=='L'?1:-1)*(rpPx()-RP.pos.entry)*INST[RP.inst].pv*RP.pos.qty;
  const key=rc.length+'|'+pl.length+'|'+Math.round(ru)+'|'+Math.round(pu)+'|'+!!R+!!RP.pos;if(key==RP.pk)return;
  const C=rpPnlChart();if(!C){return}RP.pk=key;
  const sum=a=>a.reduce((x,y)=>x+y,0),f=v=>`<b class="${v>=0?'w':'l'}">${v>0?'+':''}${rpUsd(v)}</b>`,blk=(t,tot,n,of,open)=>`<div><div class="mu">${t}</div><div style="font-size:20px;line-height:1.3">${f(tot)}</div><div class="mu">${n}${of?' of '+of:''} closed | open ${f(open)}</div></div>`;
  if(!R&&!pl.length&&!RP.pos){el.innerHTML='<span class="mu">Cumulative profit and loss appears here when you replay your real trades or take paper trades.</span>';C.real.setData([]);C.paper.setData([]);return}
- const now=rpNow(),t0=RP.t0||now,series=(items,open)=>{const mp=new Map();let c=0;mp.set(rpZ(Math.floor(t0/60)*60),0);items.forEach(([t,v])=>{c+=v;mp.set(rpZ(Math.floor(t/60)*60),c)});mp.set(rpZ(Math.floor(now/60)*60),c+open);return [...mp.entries()].sort((a,b)=>a[0]-b[0]).map(([time,value])=>({time,value:Math.round(value*100)/100}))};
- el.innerHTML=(R?blk('My real trades (so far)',sum(rc.map(t=>net(t))),rc.length,R.list.length,ru):'')+(pl.length||RP.pos?blk('Paper trades (this replay)',sum(pl.map(t=>t.usd)),pl.length,0,pu):'');
+ const now=dEnd?Math.min(rpNow(),dEnd):rpNow(),t0=(RP.t0&&(!cd||dk(RP.t0)==cd))?RP.t0:(R&&R.list.length?R.list[0].et-60:now),series=(items,open)=>{const mp=new Map();let c=0;mp.set(rpZ(Math.floor(t0/60)*60),0);items.forEach(([t,v])=>{c+=v;mp.set(rpZ(Math.floor(t/60)*60),c)});mp.set(rpZ(Math.floor(now/60)*60),c+open);return [...mp.entries()].sort((a,b)=>a[0]-b[0]).map(([time,value])=>({time,value:Math.round(value*100)/100}))};
+ el.innerHTML=(R?blk('My real trades (so far)',sum(rc.map(t=>net(t))),rc.length,R.list.length,ru):'')+(pl.length||RP.pos?blk('Paper trades (this day)',sum(pl.map(t=>t.usd)),pl.length,0,pu):'');
  C.real.setData(R?series(rc.map(t=>[t.xt,net(t)]),ru):[]);C.paper.setData(pl.length||RP.pos?series(pl.map(t=>[t.t1,t.usd]),pu):[]);C.ch.timeScale().fitContent()}
 /* ----- page ----- */
 function rpBuild(){RP.built=1;try{if(localStorage.rpTf&&RP_TF[localStorage.rpTf])RP.P[0].tf=localStorage.rpTf;const t4=JSON.parse(localStorage.rpTf4||'null');if(t4&&t4.length==4&&t4.every(k=>RP_TF[k]))t4.forEach((k,i)=>RP.P[i].tf=k);RP.lay=localStorage.rpLy=='4'?4:1;if(+localStorage.rpSp>0)RP.speed=+localStorage.rpSp;RP.trades=JSON.parse(localStorage.rpTr||'[]')}catch(e){}
@@ -2470,7 +2478,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v54 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v56 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
