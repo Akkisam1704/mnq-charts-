@@ -142,6 +142,37 @@ def candidates(tok, symbol, when):
     return out
 
 
+LIVE = {"cid": None, "name": None, "t": 0}
+
+
+def live_bars(tok, minutes):
+    """The last few minutes of 1-minute candles INCLUDING the candle that is still forming. The contract is remembered
+    for 10 minutes, so a normal poll is a single call to TopstepX."""
+    now = datetime.now(timezone.utc)
+    st, en = now - timedelta(minutes=minutes), now + timedelta(minutes=1)
+
+    def get(cid):
+        return api("/api/History/retrieveBars", tok, {
+            "contractId": cid, "live": False, "startTime": st.isoformat(), "endTime": en.isoformat(),
+            "unit": 2, "unitNumber": 1, "limit": 2000, "includePartialBar": True})
+    if LIVE["cid"] and time.time() - LIVE["t"] < 600:
+        d = get(LIVE["cid"])
+        if d.get("bars"):
+            return LIVE["name"], d
+    best = None
+    for cid, cname in candidates(tok, "", now)[:3]:
+        dd = get(cid)
+        bb = dd.get("bars") or []
+        if bb:
+            last = max(x["t"] for x in bb)
+            if not best or last > best[0]:
+                best = (last, dd, cid, cname or cid)
+    if not best:
+        return LIVE["name"] or "MNQ", {"bars": []}
+    LIVE.update(cid=best[2], name=best[3], t=time.time())
+    return best[3], best[1]
+
+
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trades snapshot")
 
 
@@ -594,6 +625,13 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/open":
                 return self.send(200, json.dumps(open_dir(b)).encode(), "application/json")
             tok = login(os.environ.get("TOPSTEPX_USERNAME") or b.get("username", ""), os.environ.get("TOPSTEPX_API_KEY") or b.get("apiKey", ""))
+            if self.path == "/api/live":
+                nm, d = live_bars(tok, max(5, min(int(b.get("minutes") or 30), 240)))
+                bars = [{"time": int(datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp()),
+                         "open": x["o"], "high": x["h"], "low": x["l"], "close": x["c"], "volume": x.get("v") or 0}
+                        for x in (d.get("bars") or [])]
+                bars.sort(key=lambda x: x["time"])
+                return self.send(200, json.dumps({"contract": nm, "bars": bars, "now": int(time.time())}).encode(), "application/json")
             st = datetime.fromtimestamp(b["start"], timezone.utc)
             en = datetime.fromtimestamp(b["end"], timezone.utc)
             tried, d = [], {}
@@ -648,7 +686,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v47</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v49</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -715,7 +753,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v47</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v49</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -1040,6 +1078,35 @@ function spark(d){const P=dayTrades(d).map(net);let c=0;const pts=[0,...P.map(v=
  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polygon points="0,${H} ${ln} ${W},${H}" fill="${col}" fill-opacity=".15"/><polyline points="${ln}" fill="none" stroke="${col}" stroke-width="1.8"/></svg>`}
 const jrStrip=ds=>{const v=ds.map(d=>reviews[d].net),tot=v.reduce((a,b)=>a+b,0),c=(l,x,k)=>`<span class="chip2"><span class="mu">${l}</span> <b class="${k||''}">${x}</b></span>`;
  return `<div class="strip">${c('Total net',usd(tot),tot>=0?'w':'l')}${c('Green days',v.filter(x=>x>0).length,'w')}${c('Red days',v.filter(x=>x<0).length,'l')}${c('Avg day',usd(tot/ds.length),tot>=0?'w':'l')}${c('Best day',usd(Math.max(...v)),'w')}${c('Worst day',usd(Math.min(...v)),'l')}</div>`};
+/* ===== TRADER SCORE (Dashboard): six factors, 0-100 each ===== */
+const SC_W={cons:20,pf:20,wr:10,freq:10,tilt:20,give:20},scC=v=>v>=70?'#26a69a':v>=45?'#ffb74d':'#ef5350',scG=v=>v>=80?'A':v>=65?'B':v>=50?'C':v>=35?'D':'F',scK=(v,lo,hi)=>Math.max(0,Math.min(1,(v-lo)/(hi-lo)));
+function scoreCalc(a){const n=a.length;if(n<20)return null;const by={};a.forEach(t=>{(by[t.day]??=[]).push(t)});const dk=Object.keys(by).sort();if(dk.length<3)return null;
+ const P=a.map(net),sm=x=>x.reduce((p,q)=>p+q,0),W=P.filter(x=>x>0),Lo=P.filter(x=>x<0),gw=sm(W),gl=sm(Lo),tot=sm(P),pf=Lo.length?gw/-gl:null,wr=W.length/n,aW=W.length?gw/W.length:0,aL=Lo.length?-gl/Lo.length:0,I=[];
+ // 1 consistency
+ const dn=dk.map(d=>sm(by[d].map(net))),gd=dn.filter(x=>x>0).length,best=Math.max(...dn),bs=tot>0?best/tot:1,A1=scK(gd/dk.length,.35,.65),B1=tot>0?scK(bs,.6,.2):0;
+ I.push({k:'cons',name:'Consistency',score:Math.round(100*(.5*A1+.5*B1)),val:pc0(gd/dk.length)+' green days',det:`Best day is ${tot>0?pc0(bs)+' of your total profit':'bigger than your whole result (you are not net positive)'}. Steady traders keep this under about 40%, with most days green.`,tip:'Spread profit over more days: when a day is already good, cut size or stop instead of pushing for a record.'});
+ // 2 profit factor
+ I.push({k:'pf',name:'Profit factor',score:pf==null?(gw>0?100:0):Math.round(100*scK(pf,.8,2)),val:pf==null?(gw>0?'no losing trades':'-'):pf.toFixed(2),det:`$${gw.toFixed(0)} won against $${(-gl).toFixed(0)} lost. Average win $${aW.toFixed(0)}, average loss $${aL.toFixed(0)}. Above 1.0 you make money, 2.0 or more is excellent.`,tip:'Your losers are too big compared with your winners: cut losing trades earlier or hold winners longer.'});
+ // 3 win rate
+ const be=aW+aL>0?aL/(aW+aL):.5;
+ I.push({k:'wr',name:'Win rate',score:Math.round(100*scK(wr,.35,.65)),val:pc0(wr),det:`${W.length} winners, ${Lo.length} losers out of ${n} trades. With your average win and loss you need about ${pc0(be)} to break even.`,tip:'Take fewer, cleaner setups. Skip trades that are not your best pattern.'});
+ // 4 trade frequency
+ const cnt=dk.map(d=>by[d].length),med=hbMed(cnt),lim=Math.max(med*1.5,med+5),od=dk.filter(d=>by[d].length>lim),odNet=sm(od.map(d=>sm(by[d].map(net)))),shr=od.length/dk.length;
+ I.push({k:'freq',name:'Trade frequency',score:Math.round(100*(1-scK(shr,0,.25))),val:(n/dk.length).toFixed(1)+' trades/day',det:`Typical day: ${med.toFixed(0)} trades, busiest: ${Math.max(...cnt)}. ${od.length} of ${dk.length} days went above ${Math.ceil(lim)} trades (overtrading)${od.length?', and those days made $'+odNet.toFixed(0):''}.`,tip:`Set a daily trade limit of about ${Math.ceil(lim)} and stop when you reach it.`});
+ // 5 tilt (size up after a loss, rushing back in)
+ let tilt=null;try{const H=hbAnalyse(a,HB.P);if(H.H1.nL>=10)tilt={nL:H.H1.nL,up:H.H1.upL,fast:H.H5.fL}}catch(e){}
+ I.push(tilt?{k:'tilt',name:'Tilt control',score:Math.round(100*(.5*(1-scK(tilt.up,0,.3))+.5*(1-scK(tilt.fast,0,.7)))),val:pc0(tilt.up)+' bigger after loss',det:`After a loss, ${pc0(tilt.up)} of your next trades were ${HB.P.up}x bigger or more, and ${pc0(tilt.fast)} were taken within 2 minutes. Out of ${tilt.nL} trades that followed a loss. Calm traders keep the same size and take a breath.`,tip:'After a loss keep the same size and wait a few minutes before the next trade. Never size up to win it back.'}:{k:'tilt',name:'Tilt control',score:null,val:'-',det:'Needs at least 10 trades that came right after a loss.',tip:''});
+ // 6 giving back profit
+ let pkT=0,gbT=0,nPk=0,nGb=0,nRed=0;dk.forEach(d=>{let c=0,pk=0;by[d].slice().sort((x,y)=>x.xt-y.xt).forEach(t=>{c+=net(t);if(c>pk)pk=c});if(pk>0){nPk++;pkT+=pk;const g=pk-c;gbT+=Math.min(g,pk);if(g>pk*.5)nGb++;if(c<0)nRed++}});
+ const gr=pkT>0?gbT/pkT:0;
+ I.push(nPk>=3?{k:'give',name:'Keeping profits',score:Math.round(100*(1-scK(gr,0,.8))),val:pc0(gr)+' given back',det:`On ${nPk} days you were in profit at some point. You handed back ${pc0(gr)} of those peak profits; ${nGb} days lost more than half of the peak and ${nRed} ended red after being green.`,tip:'Set a give-back rule: when you lose about a third of the day\'s peak profit, stop for the day.'}:{k:'give',name:'Keeping profits',score:null,val:'-',det:'Needs at least 3 days that were in profit at some point.',tip:''});
+ let ws=0,tw=0;I.forEach(x=>{x.w=SC_W[x.k];if(x.score!=null){ws+=x.score*x.w;tw+=x.w}});const total=Math.round(ws/tw),low=I.filter(x=>x.score!=null).sort((x,y)=>x.score-y.score)[0];
+ return{I,total,grade:scG(total),low,n,days:dk.length}}
+const pc0=x=>Math.round(x*100)+'%';
+function scoreHtml(a){const S=scoreCalc(a);if(!S)return '<div class="cd2" style="margin-bottom:14px"><h3>Trader score</h3><div class="mu">The score needs at least 20 trades over 3 different days in the chosen range.</div></div>';
+ const C=2*Math.PI*52,col=scC(S.total),ring=`<svg width="130" height="130" viewBox="0 0 130 130"><circle cx="65" cy="65" r="52" fill="none" stroke="#1c2230" stroke-width="11"/><circle cx="65" cy="65" r="52" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${(S.total/100*C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 65 65)"/><text x="65" y="64" text-anchor="middle" font-size="34" font-weight="700" fill="${col}">${S.total}</text><text x="65" y="86" text-anchor="middle" font-size="13" fill="#9aa3b8">Grade ${S.grade}</text></svg>`,
+ tile=x=>{const c=x.score==null?'#6b7389':scC(x.score);return `<div style="background:#12151c;border:1px solid #1c2230;border-radius:10px;padding:12px 14px"><div style="display:flex;justify-content:space-between;align-items:baseline"><b>${x.name}</b><span style="font-size:22px;font-weight:700;color:${c}">${x.score==null?'-':x.score}</span></div><div class="hb" style="margin:8px 0 6px"><span style="width:${x.score==null?0:x.score}%;background:${c}"></span></div><div style="font-size:13px"><b>${esc(x.val)}</b> <span class="mu">(weight ${x.w}%)</span></div><div class="mu" style="font-size:12px;line-height:1.55;margin-top:4px">${esc(x.det)}</div></div>`};
+ return `<div class="cd2" style="margin-bottom:14px"><h3>Trader score <span class="mu">(follows the range chosen above: ${S.n} trades, ${S.days} days)</span></h3><div style="display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start"><div style="flex:0 0 190px;text-align:center">${ring}${S.low&&S.low.tip?`<div style="font-size:12px;line-height:1.55;margin-top:8px;text-align:left"><b style="color:${scC(S.low.score)}">Work on first: ${S.low.name}.</b><br><span class="mu">${esc(S.low.tip)}</span></div>`:''}</div><div style="flex:1 1 560px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px">${S.I.map(tile).join('')}</div></div><details style="margin-top:12px"><summary class="mu" style="cursor:pointer">How the score is worked out</summary><div class="mu" style="line-height:1.8;margin-top:8px;font-size:12.5px">Each factor is turned into 0 to 100 and the total is a weighted average (factors without enough data are left out). <b>Consistency (20%)</b>: half from the share of green days (35% scores 0, 65% scores 100) and half from how much of your profit came from your single best day (60% or more scores 0, 20% or less scores 100). <b>Profit factor (20%)</b>: 0.8 scores 0, 2.0 scores 100. <b>Win rate (10%)</b>: 35% scores 0, 65% scores 100. <b>Trade frequency (10%)</b>: the share of days with far more trades than your usual (over 1.5 times your typical day, at least 5 more); 25% of days or more scores 0. <b>Tilt control (20%)</b>: half from how often a trade after a loss was much bigger, half from how often you re-entered within 2 minutes of a loss. <b>Keeping profits (20%)</b>: how much of each day's peak profit you gave back by the close; 80% given back scores 0. Grades: A 80+, B 65+, C 50+, D 35+, F below. The size-up level for tilt follows your setting in the Habits tab.</div></details></div>`}
 function renderDash(quiet){const box=$('dash');
  if(!trades.length){box.innerHTML='<div class="cd2" style="text-align:center;padding:64px 20px"><div style="font-size:22px;font-weight:700;margin-bottom:10px">Welcome to your trading journal</div><div class="mu" style="font-size:14px;line-height:1.8">Click <b>Upload CSV</b> in the top right to load your trade report,<br>or open one from <b>Saved logs</b>.<br>Your dashboard, daily log and charts will appear here.</div></div>';return}
  const a=dashData(),n=a.length,fa=view().length,rch=[['all','All time'],['5','Last 5 days'],['10','Last 10 days'],['20','Last 20 days']].map(([v,l])=>`<span class="chip ${String(dashRange)==v?'on':''}" onclick="dashSet('${v}')">${l}</span>`).join('');
@@ -1056,7 +1123,7 @@ function renderDash(quiet){const box=$('dash');
   ld=dk[dk.length-1],rv=reviews[ld],fails=rv?rv.checks.filter(c=>!c.ok):[],
   rec=a.slice(-8).reverse().map(t=>`<tr class="cl" onclick="show(${trades.indexOf(t)})"><td>${fmt(t.xt)}</td><td><span class="chip">${t.long?'LONG':'SHORT'}</span></td><td>${t.size||1}</td><td class="${net(t)>=0?'w':'l'}"><b>${usd(net(t))}</b></td></tr>`).join('');
  box.innerHTML=`<div class="dh2"><div><h2 style="margin:0">Dashboard</h2><div class="mu" style="margin-top:4px">${csvName} | ${dk.length} trading days | ${n} trades</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">${rch}</div></div>
- ${fa!=trades.length?`<div class="note2">Trade filters are active (${fa} of ${trades.length} trades included). <button onclick="flt={res:'all',side:'all',day:'all',time:'all',size:'all',sort:'t'};renderList();renderDash()">Reset filters</button></div>`:''}${K}
+ ${fa!=trades.length?`<div class="note2">Trade filters are active (${fa} of ${trades.length} trades included). <button onclick="flt={res:'all',side:'all',day:'all',time:'all',size:'all',sort:'t'};renderList();renderDash()">Reset filters</button></div>`:''}${K}${scoreHtml(a)}
  <div class="gc"><div class="cd2"><h3>Cumulative P&amp;L <span class="mu">(hover for details)</span></h3><div class="eqw">${eqSvg(a)}<div id="eqt" class="tip"></div></div></div><div class="cd2"><h3>Daily net P&amp;L <span class="mu">(click a bar to open that day)</span></h3>${barsSvg(dk,by)}</div></div>
  <div style="margin-bottom:14px">${calHtml(by,'openDayLog')}</div>
  <div class="g3"><div class="cd2"><h3>By session <span class="mu">(New York time)</span></h3>${sessRows}</div>
@@ -1411,10 +1478,10 @@ function hbRender(){const box=$('hb'),P=HB.P,R=HB.res,nm=cmp.data?acctNames():[]
  `<details class="cd2"><summary style="cursor:pointer;font-weight:600">How to read this</summary><div class="mu" style="line-height:1.8;margin-top:8px">A "trade" here is one row of your export. If you add to a position in pieces, those rows can look like sizing up, so check the examples before drawing conclusions. Only trades on the same trading day are compared, and the "trade before" is the last one that had already closed. <b>p</b> is the chance of seeing a gap this big by luck alone; four habits are tested, so only trust p under 0.01 as clear, and 0.01 to 0.05 as a lead. <b>Money effect of the extra contracts</b> = for each trade where you sized up, its result per contract times the extra contracts you took. It is an estimate of what the larger size added or cost, not a promise about the future. Small samples (under about 20 trades or days) can show a habit by chance or hide a real one.</div></details>`}
 async function showHabits(){setView('hab');if(cmp.data)hbRun();else hbRender();st('');await loadAccts();hbRun()}
 /* ===== PLAN: pre-market analysis before the NY open, and day-end review ===== */
-const PM={tf:'15m',date:'',asof:'latest',B:null,end:0,lv:null,plan:null,all:{},built:0,busy:0,ch:null,tm:null,sv:null,sum:null},PM_TF={'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},PM_N={'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},PM_NY='America/New_York',PM_BIAS=['Bullish','Bearish','Neutral','No view'],PM_FOL=['Yes','Partly','No'];
+const PM={fb:null,lastFull:0,dh:0,vw:{lv:1,lc:1,ial:0,leg:1},lvx:{every:5,busy:0,rtt:0,rtts:[],at:0,lag:null,err:'',note:'',newest:0,n:0},tf:'15m',date:'',asof:'latest',B:null,end:0,lv:null,plan:null,all:{},built:0,busy:0,ch:null,tm:null,sv:null,sum:null},PM_TF={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},PM_N={'1m':150,'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},PM_NY='America/New_York',PM_BIAS=['Bullish','Bearish','Neutral','No view'],PM_FOL=['Yes','Partly','No'];
 const pmNyAt=(D,h,m)=>{const L=Date.parse(D+'T00:00:00Z')/1000+h*3600+m*60;let u=L-off(PM_NY,L*1000);u=L-off(PM_NY,u*1000);return u},pmDow=D=>new Date(D+'T12:00:00Z').getUTCDay(),pmAdd=(D,k)=>new Date(Date.parse(D+'T12:00:00Z')+k*86400000).toISOString().slice(0,10),pmWk=D=>[0,6].includes(pmDow(D)),
  pmToday=()=>{let D=new Intl.DateTimeFormat('en-CA',{timeZone:PM_NY}).format(new Date());while(pmWk(D))D=pmAdd(D,1);return D},
- pmEnd=()=>Math.min(Math.floor(Date.now()/1000),PM.asof=='open'?pmNyAt(PM.date,9,30):pmNyAt(PM.date,17,0)),
+ pmEnd=()=>{const now=Math.floor(Date.now()/1000);if(PM.asof=='open')return Math.min(now,pmNyAt(PM.date,9,30));if(PM.date==pmToday())return now;return Math.min(now,pmNyAt(PM.date,17,0))},
  pmTm=(s,tz)=>new Intl.DateTimeFormat('en-GB',{timeZone:tz,day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(s*1000)),
  pmF=v=>v==null?'-':(+v).toFixed(2);
 function pmAgg(b,m){const s=m*60,o=[],nc={};for(const x of b){const h=Math.floor(x.time/3600);nc[h]??=off(PM_NY,h*3600000);const u=Math.floor((x.time+nc[h]-64800)/s)*s+64800-nc[h],L=o[o.length-1];if(L&&L.u==u){if(x.high>L.high)L.high=x.high;if(x.low<L.low)L.low=x.low;L.close=x.close;L.v+=x.volume||0}else o.push({u,open:x.open,high:x.high,low:x.low,close:x.close,v:x.volume||0})}return o}
@@ -1424,13 +1491,41 @@ function pmLevels(B,D,end){const open=pmNyAt(D,9,30),hl=(a,b)=>{const q=B.filter
 function pmSummary(B,end){const E=B[B.length-1].time+60,live=end-E<300,out={};for(const k in PM_TF){const c=pmAgg(B,PM_TF[k]),L=c[c.length-1],done=L.u+PM_TF[k]*60<=E||!live,lc=done?L:c[c.length-2],fm=done?null:L;out[k]={c,lc,fm}}return{out,price:B[B.length-1].close,E,live}}
 async function pmBars(){if(PM.busy)return;if(needLogin()){needKey();return}const say=m=>{const e=$('pm_s');if(e){e.textContent=m;e.className='mu'}};PM.busy=1;say('Loading candles from TopstepX...');
  try{const end=pmEnd(),r=await fetch('/api/bars',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),symbol:'',start:Math.floor(end/86400)*86400-10*86400,end:end+60})}),d=await r.json();if(d.error)throw new Error(d.error);const B=d.bars.filter(x=>x.time<end);if(B.length<60)throw new Error('Not enough candles came back (market closed, or too early for this date).');
-  PM.B=B;PM.end=end;PM.lv=pmLevels(B,PM.date,end);PM.sum=pmSummary(B,end);PM.sum.contract=d.contract;say('Candles up to '+pmTm(PM.sum.E,'Asia/Kolkata')+' IST / '+pmTm(PM.sum.E,PM_NY)+' New York. Refreshes by itself every minute while this tab is open.');pmShow()}
+  PM.B=B;PM.end=end;PM.fb=null;PM.lastFull=Date.now();PM.lv=pmLevels(B,PM.date,end);PM.sum=pmSummary(B,end);PM.sum.contract=d.contract;say('Candles up to '+pmTm(PM.sum.E,'Asia/Kolkata')+' IST / '+pmTm(PM.sum.E,PM_NY)+' New York.');pmShow();pmLiveUI()}
  catch(e){say(e.message);$('pm_s').className='err'}PM.busy=0}
 function pmShow(){if(!PM.sum)return;const S=PM.sum,tz=$('disptz').value;
- $('pm_strip').innerHTML=`<div class="cd2" style="padding:10px 14px"><div class="mu">Current price</div><div style="font-size:22px;font-weight:700">${pmF(S.price)}</div><div class="mu" style="font-size:11px">${esc(S.contract||'MNQ')}</div></div>`+Object.keys(PM_TF).map(k=>{const o=S.out[k],c=o.lc;if(!c)return '';const up=c.close>=c.open,cl=up?'w':'l',t=c.u+PM_TF[k]*60;return `<div class="cd2 cl" onclick="pmTf('${k}')" style="padding:10px 14px;cursor:pointer;${k==PM.tf?'border-color:#4c8dff;background:#1a2030':''}"><div class="mu">${k} last close</div><div style="font-size:22px;font-weight:700" class="${cl}">${pmF(c.close)}</div><div class="mu" style="font-size:11px">${up?'up':'down'} ${pmF(Math.abs(c.close-c.open))} | closed ${pmTm(t,'Asia/Kolkata').slice(7)} IST / ${pmTm(t,PM_NY).slice(7)} NY${o.fm?` | forming: ${pmF(o.fm.close)}`:''}</div></div>`}).join('');
+ $('pm_strip').innerHTML=`<div class="cd2" style="padding:10px 14px"><div class="mu">Current price</div><div style="font-size:22px;font-weight:700" id="pm_px">${pmF(PM.fb?PM.fb.close:S.price)}</div><div class="mu" style="font-size:11px">${esc(S.contract||'MNQ')}</div></div>`+Object.keys(PM_TF).map(k=>{const o=S.out[k],c=o.lc;if(!c)return '';const up=c.close>=c.open,cl=up?'w':'l',t=c.u+PM_TF[k]*60;return `<div class="cd2 cl" onclick="pmTf('${k}')" style="padding:10px 14px;cursor:pointer;${k==PM.tf?'border-color:#4c8dff;background:#1a2030':''}"><div class="mu">${k} last close</div><div style="font-size:22px;font-weight:700" class="${cl}">${pmF(c.close)}</div><div class="mu" style="font-size:11px">${up?'up':'down'} ${pmF(Math.abs(c.close-c.open))} | closed ${pmTm(t,'Asia/Kolkata').slice(7)} IST / ${pmTm(t,PM_NY).slice(7)} NY${o.fm?` | forming: ${pmF(o.fm.close)}`:''}</div></div>`}).join('');
  const lv=PM.lv,ch=(l,v)=>v?`<span class="chip2"><span class="mu">${l}</span> <b>${pmF(v.hi)}</b> / <b>${pmF(v.lo)}</b></span>`:'';
  $('pm_lv').innerHTML=ch('Overnight high / low (from 18:00 NY)',lv.on)+(lv.pd?ch('Previous day '+dlab(lv.pdD)+', 9:30-16:00 NY, high / low',lv.pd)+`<span class="chip2"><span class="mu">Previous day close</span> <b>${pmF(lv.pd.close)}</b></span>`:'');
  document.querySelectorAll('#pm_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==PM.tf));pmDraw()}
+
+/* ----- live price on the Plan chart ----- */
+function pmLiveOn(){return curView=='plan'&&!document.hidden&&PM.sum&&PM.asof=='latest'&&PM.date==pmToday()&&!PM.busy&&PM.lvx.every>0}
+async function pmLiveRun(){const X=PM.lvx;let wait=2000;
+ if(pmLiveOn()&&!X.busy){X.busy=1;const t0=performance.now();try{const r=await(await fetch('/api/live',{method:'POST',body:JSON.stringify({username:$('u').value.trim(),apiKey:$('k').value.trim(),minutes:30})})).json();if(r.error)throw new Error(r.error);const rtt=Math.round(performance.now()-t0);X.rtts.push(rtt);if(X.rtts.length>20)X.rtts.shift();X.rtt=rtt;X.err='';pmLiveApply(r)}catch(e){X.err=e.message;pmLiveUI()}X.busy=0;wait=Math.max(1000,X.every*1000-(performance.now()-t0))}
+ else if(pmLiveOn())wait=1000;setTimeout(pmLiveRun,wait)}
+function pmLiveApply(r){const X=PM.lvx,bars=r.bars||[],B=PM.B;X.at=Date.now();X.n++;
+ if(!bars.length||!B||!B.length){X.lag=null;X.note='TopstepX returned no candles for the last 30 minutes (market closed?).';pmLiveUI();return}
+ const last=bars[bars.length-1],fb=last.time+60>r.now?last:null,done=fb?bars.slice(0,-1):bars;let added=0;
+ for(const x of done){const L=B[B.length-1];if(x.time>L.time){B.push(x);added++}else{for(let i=B.length-1;i>=Math.max(0,B.length-40);i--){if(B[i].time==x.time){B[i]=x;break}}}}
+ PM.fb=fb;X.note='';X.newest=last.time;X.isLive=!!fb;X.lag=Math.max(0,Math.floor(r.now/60)*60-last.time);
+ if(added&&PM.sum){const c=PM.sum.contract;PM.end=r.now;PM.lv=pmLevels(B,PM.date,r.now);PM.sum=pmSummary(B,r.now);PM.sum.contract=c;pmShow()}else pmTick();
+ pmLiveUI()}
+function pmTick(){const C=PM.cur,S=PM.sum;if(!C||!S||!PM.B)return;const m=PM_TF[PM.tf],fb=PM.fb,a=pmAgg(PM.B.slice(-(m+5)).concat(fb?[fb]:[]),m),L=a[a.length-1];const px=fb?fb.close:S.price;[$('pm_px'),$('pm_mini')].forEach(e=>{if(e)e.textContent=pmF(px)});if(!L)return;
+ const dz=$('disptz').value,h=Math.floor(L.u/3600),d={time:L.u+off(dz,h*3600000),open:L.open,high:L.high,low:L.low,close:L.close,u:L.u,v:L.v},D=C.data,E=D[D.length-1];if(E&&d.time<E.time)return;try{C.se.update(d)}catch(e){return}if(E&&E.time==d.time)D[D.length-1]=d;else{D.push(d);C.us.push(L.u);DR.dirty=1}}
+function pmLiveUI(){const el=$('pm_live');if(!el)return;const X=PM.lvx;if(!X.every){el.innerHTML='<span class="mu">Live updates are off.</span>';return}
+ if(X.err){el.innerHTML='<span class="l">Live feed error: '+esc(X.err)+'</span>';return}
+ if(!X.at){el.innerHTML='<span class="mu">'+(pmLiveOn()?'Connecting...':'Live updates run for today, with "The latest (now)" chosen.')+'</span>';return}
+ if(X.note){el.innerHTML='<span style="color:#ffb74d">'+esc(X.note)+'</span>';return}
+ const avg=X.rtts.length?Math.round(X.rtts.reduce((a,b)=>a+b,0)/X.rtts.length):0,tz=$('disptz').value,t=new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(X.at)),nw=new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(X.newest*1000));
+ let c,tx;if(X.isLive){c='#26a69a';tx='LIVE'}else if(X.lag<=60){c='#26a69a';tx='LIVE (candle by candle)'}else{c='#ffb74d';tx='DELAYED '+Math.round(X.lag/60)+' min'}
+ el.innerHTML=`<span style="color:${c}"><b>&#9679; ${tx}</b></span> <span class="mu">checked ${t} | newest candle ${nw} | round trip ${X.rtt} ms (average ${avg} ms) | every ${X.every}s${!X.isLive&&X.lag<=60?' | TopstepX sends each candle only after its minute ends, so the price moves once a minute':''}</span>`}
+function pmLiveSet(v){PM.lvx.every=+v;try{localStorage.pmLiveS=v}catch(e){}pmLiveUI()}
+function pmData(){PM.dh=PM.dh?0:1;try{localStorage.pmDh=PM.dh}catch(e){}pmDataUI()}
+function pmDataUI(){const d=$('pm_data'),b=$('pm_db');if(!d)return;d.style.display=PM.dh?'none':'block';b.innerHTML=PM.dh?'&#9656; Show data panel':'&#9662; Hide data panel';b.classList.toggle('on',!PM.dh);setTimeout(pmFit,30)}
+function pmVwTog(){const e=$('pm_vw');e.style.display=e.style.display=='none'?'block':'none'}
+function pmVw(){const g=k=>$('pm_vw_'+k).checked?1:0;PM.vw={lv:g('lv'),lc:g('lc'),ial:g('ial'),leg:g('leg')};try{localStorage.pmVw=JSON.stringify(PM.vw)}catch(e){}pmVwUI();if(PM.sum){pmDraw();pmTick()}}
+function pmVwUI(){['lv','lc','ial','leg'].forEach(k=>{const c=$('pm_vw_'+k);if(c)c.checked=!!PM.vw[k]});const l=$('pm_leg');if(l)l.style.display=PM.vw.leg?'':'none'}
 function pmTf(k){PM.tf=k;try{localStorage.pmTf=k}catch(e){}pmShow()}
 function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('disptz').value,oc={},up=$('cup').value,dn=$('cdn').value,lc=S.out[k].lc,el=$('pm_ch'),lv=PM.lv;
  const data=c.map(x=>{const h=Math.floor(x.u/3600);oc[h]??=off(dz,h*3600000);return{time:x.u+oc[h],open:x.open,high:x.high,low:x.low,close:x.close,u:x.u,v:x.v}});
@@ -1439,9 +1534,9 @@ function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('d
   se=ch.addCandlestickSeries({upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderUpColor:up,borderDownColor:dn,borderVisible:false});C=PM.cur={tf:k,ch,se,lines:[]}}
  C.data=data;C.us=data.map(x=>x.u);C.s=PM_TF[k]*60;C.se.setData(data);C.lines.forEach(l=>{try{C.se.removePriceLine(l)}catch(e){}});C.lines=[];
  const pl=(p,col,t,ls)=>{if(p!=null)C.lines.push(C.se.createPriceLine({price:p,color:col,lineStyle:ls??2,lineWidth:1,title:t}))};
- if(lc){pl(lc.close,'#4c8dff','Last '+k+' close',0);const d=data.find(x=>x.u==lc.u);C.lcm=d?[{time:d.time,position:'aboveBar',color:'#4c8dff',shape:'arrowDown',text:'Last close '+pmF(lc.close)}]:[]}else C.lcm=[];
- if(lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
- if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}pmApplyMarkers();piRefresh();DR.dirty=1}
+ if(lc&&PM.vw.lc){pl(lc.close,'#4c8dff','Last '+k+' close',0);const d=data.find(x=>x.u==lc.u);C.lcm=d?[{time:d.time,position:'aboveBar',color:'#4c8dff',shape:'arrowDown',text:'Last close '+pmF(lc.close)}]:[]}else C.lcm=[];
+ if(PM.vw.lv&&lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(PM.vw.lv&&lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
+ if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}pmApplyMarkers();piRefresh();DR.dirty=1;if(PM.fb)pmTick()}
 function pmFill(){const p=PM.plan||{pre:{},eod:{}},pr=p.pre||{},ed=p.eod||{};PM.dr=JSON.parse(JSON.stringify(p.draw||[]));DR.sel=null;DR.undo=[];DR.redo=[];DR.draft=null;DR.meas=null;DR.dirty=1;const v=(i,x)=>{if($(i))$(i).value=x||''};v('pm_lvl',pr.levels);v('pm_plan',pr.plan);v('pm_obs',pr.obs);v('pm_what',ed.what);v('pm_concl',ed.concl);v('pm_next',ed.next);
  document.querySelectorAll('#pm_bias button').forEach(b=>b.classList.toggle('on',b.dataset.k==pr.bias));document.querySelectorAll('#pm_fol button').forEach(b=>b.classList.toggle('on',b.dataset.k==ed.followed));
  $('pm_snap').innerHTML=pr.snap?`<div class="mu" style="font-size:12px;margin-top:4px">What you saw when you last saved this (${pmTm(pr.snap.ts,'Asia/Kolkata')} IST): price <b>${pmF(pr.snap.price)}</b> | ${Object.keys(pr.snap.closes).map(k=>k+' <b>'+pmF(pr.snap.closes[k])+'</b>').join(' | ')}</div>`:'';
@@ -1464,15 +1559,15 @@ function pmStep(k){let D=pmAdd(PM.date,k);while(pmWk(D))D=pmAdd(D,k);pmGo(D)}
 function pmBuild(){PM.date=pmToday();try{PM.tf=localStorage.pmTf||PM.tf}catch(e){}const ta=(i,l,h,ph)=>`<div class="mu" style="margin:10px 0 4px">${l}</div><textarea id="${i}" oninput="pmDirty()" placeholder="${ph||''}" style="width:100%;height:${h}px;box-sizing:border-box;resize:vertical"></textarea>`;
  $('pm').innerHTML=`<div class="dh2"><div><h2 style="margin:0">Plan: before the NY open, and after the close</h2><div class="mu" style="margin-top:4px;max-width:900px;line-height:1.6">The latest closed candle on each timeframe, straight from TopstepX. Write your plan and observations before 9:30 New York, then your conclusions at the end of the day. Everything saves by itself.</div></div></div>
  <div class="cd2" style="margin-bottom:14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center"><button onclick="pmStep(-1)">&larr; Previous day</button><b id="pm_dl" style="min-width:150px;text-align:center">${dlab(PM.date)}</b><input type="date" id="pm_d" class="pin" value="${PM.date}" style="width:140px" onchange="pmGo(this.value)"><button onclick="pmStep(1)">Next day &rarr;</button>
- <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Candles up to <select id="pm_a" onchange="PM.asof=this.value;pmBars()"><option value="latest">The latest (now)</option><option value="open">NY open, 9:30</option></select></label><button onclick="pmBars()">Refresh</button><span id="pm_s" class="mu"></span></div>
- <div id="pm_strip" class="strip" style="margin-top:0"></div><div id="pm_lv" class="strip" style="margin-top:0"></div>
- <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap"><div id="pm_tf" style="display:flex;gap:6px">${Object.keys(PM_TF).map(k=>`<button data-k="${k}" onclick="pmTf('${k}')">${k}</button>`).join('')}</div><span class="mu" style="margin-left:8px">Blue line = last closed candle. Purple = overnight high/low. Orange = previous day high/low.</span><button id="pm_nb" onclick="pmNotes()" style="margin-left:auto" title="Open or hide the notes panel (Alt+N)">Notes</button></div>
+ <label class="mu" style="flex-direction:row;align-items:center;gap:6px">Candles up to <select id="pm_a" onchange="PM.asof=this.value;pmBars()"><option value="latest">The latest (now)</option><option value="open">NY open, 9:30</option></select></label><button onclick="pmBars()">Refresh</button><label class="mu" style="flex-direction:row;align-items:center;gap:6px">Live price <select id="pm_ls" onchange="pmLiveSet(this.value)"><option value="0">Off</option><option value="2">every 2 s</option><option value="5">every 5 s</option><option value="10">every 10 s</option><option value="30">every 30 s</option></select></label><span class="chip2" title="Current price"><span class="mu">Price</span> <b id="pm_mini">-</b></span><button id="pm_db" onclick="pmData()">&#9662; Hide data panel</button><span id="pm_s" class="mu"></span><div id="pm_live" style="flex-basis:100%;font-size:12.5px"></div></div>
+ <div id="pm_data"><div id="pm_strip" class="strip" style="margin-top:0"></div><div id="pm_lv" class="strip" style="margin-top:0"></div></div>
+ <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1 1 640px;min-width:0"><div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap"><div id="pm_tf" style="display:flex;gap:6px">${Object.keys(PM_TF).map(k=>`<button data-k="${k}" onclick="pmTf('${k}')">${k}</button>`).join('')}</div><span style="position:relative;margin-left:8px"><button id="pm_vwb" onclick="pmVwTog()">View &#9662;</button><div id="pm_vw" class="cd2" style="display:none;position:absolute;z-index:30;top:36px;left:0;padding:12px 16px;line-height:2;white-space:nowrap"><div class="mu" style="margin-bottom:4px">Show on the chart</div><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_lv" onchange="pmVw()"> Overnight and previous-day levels (purple, orange)</label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_lc" onchange="pmVw()"> Last closed candle line and arrow (blue)</label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_ial" onchange="pmVw()"> Price labels of indicators (boxes on the price scale)</label><label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="pm_vw_leg" onchange="pmVw()"> Indicator list at the top left (eye icons)</label></div></span><button id="pm_nb" onclick="pmNotes()" style="margin-left:auto" title="Open or hide the notes panel (Alt+N)">Notes</button></div>
  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px" class="mu">Drawing colour <input type="color" id="dr_c" value="#4c8dff" onchange="drStyle()" style="width:34px;height:26px;padding:0;border:0;background:none"> <select id="dr_w" onchange="drStyle()"><option value="1">Thin</option><option value="2" selected>Normal</option><option value="3">Thick</option><option value="4">Extra thick</option></select> <select id="dr_l" onchange="drStyle()"><option value="0">Solid</option><option value="1">Dashed</option></select> <button onclick="drCopyPrev()">Copy drawings from my last saved day</button><span>Drawings save with each day's plan. Pick a tool on the left, or press Alt+T for a trend line, Alt+H horizontal line.</span></div>
  <div style="margin-bottom:10px"><button id="pi_btn" onclick="piToggle()">Indicators (0)</button> <span class="mu">Write your own indicators in Pine Script and add them to this chart.</span><div id="pi_panel" class="cd2" style="display:none;margin-top:8px;padding:10px 14px"></div></div><div style="display:flex;gap:8px;align-items:flex-start">${drToolbar()}<div id="pm_wrap" style="position:relative;flex:1;min-width:0"><div id="pm_ch" style="width:100%;height:560px"></div><canvas id="pm_cv" style="position:absolute;left:0;top:0;pointer-events:none;z-index:5"></canvas><div id="pm_leg" style="position:absolute;left:10px;top:8px;z-index:6;pointer-events:none;font-size:12px;color:#cfd3dc;line-height:1.5;text-shadow:0 0 4px #000"></div><div id="pm_panes"></div></div></div></div>
  <div class="cd2" id="pm_notes" style="flex:0 1 460px;min-width:320px;display:none"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><b>Notes for this day</b><button onclick="pmNotes()">Hide &rsaquo;</button></div><div id="pm_rem"></div><h3 style="font-size:15px;margin:0">Before the NY open</h3><div class="mu" style="margin:8px 0 4px">My bias</div><div id="pm_bias" style="display:flex;gap:6px;flex-wrap:wrap">${PM_BIAS.map(k=>`<button data-k="${k}" onclick="pmPickB('${k}')">${k}</button>`).join('')}</div>${ta('pm_lvl','Key levels I am watching',64,'Support, resistance, where I expect reactions')}${ta('pm_plan','My plan: what I will trade, and what I will NOT trade',110,'If price does X at level Y, I will... I will not trade if...')}${ta('pm_obs','What I observe (structure, overnight, news)',110,'')}<div id="pm_snap"></div>
  <h3 style="font-size:15px;margin:22px 0 0;border-top:1px solid #232938;padding-top:14px">End of the day</h3><div class="mu" style="margin:8px 0 4px">Did I follow my plan?</div><div id="pm_fol" style="display:flex;gap:6px">${PM_FOL.map(k=>`<button data-k="${k}" onclick="pmPickF('${k}')">${k}</button>`).join('')}</div>${ta('pm_what','What happened (observations)',110,'')}${ta('pm_concl','Conclusions: what I did right, what I would change',110,'')}${ta('pm_next','Note to myself for the next session (shown at the top of tomorrow\'s plan)',64,'')}<div id="pm_sv" class="mu" style="margin-top:10px"></div></div></div>
  <div class="cd2" style="margin-top:14px;overflow-x:auto"><h3>Past plans and reviews <span class="mu">(click a day to open it)</span></h3><div id="pm_h"></div></div>`;
- PM.built=1;PM.dr=[];try{PM.nopen=localStorage.pmNo=='1'}catch(e){}pmNoteUI();new ResizeObserver(()=>pmFit()).observe($('pm_wrap'));$('pm_ch').style.height=pmH()+'px';drInit();document.body.insertAdjacentHTML('beforeend',piModalHtml());setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden)pmBars()},60000)}
+ PM.built=1;PM.dr=[];try{PM.nopen=localStorage.pmNo=='1'}catch(e){}try{PM.dh=+localStorage.pmDh||0;const v=JSON.parse(localStorage.pmVw||'null');if(v)Object.assign(PM.vw,v);const e=localStorage.pmLiveS;if(e!=null)PM.lvx.every=+e}catch(e){}$('pm_ls').value=String(PM.lvx.every);pmDataUI();pmVwUI();pmLiveUI();setTimeout(pmLiveRun,3000);pmNoteUI();new ResizeObserver(()=>pmFit()).observe($('pm_wrap'));$('pm_ch').style.height=pmH()+'px';drInit();document.body.insertAdjacentHTML('beforeend',piModalHtml());setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden&&(!PM.lvx.every||Date.now()-PM.lastFull>300000))pmBars()},30000)}
 async function showPlan(){setView('plan');if(!PM.built)pmBuild();st('');if(!PI.loaded)piLoad();await pmLoadPlan();if(!PM.sum)pmBars();else pmShow()}
 const pmH=()=>Math.max(560,Math.min(1000,innerHeight-110));
 function pmFit(){if(curView!='plan'||!PM.ch||!$('pm_ch'))return;const w=$('pm_ch').clientWidth;if(w<300)return;$('pm_ch').style.height=pmH()+'px';PM.ch.resize(w,pmH(),true);PI.panes.forEach(p=>p.ch.resize(w,150,true));DR.dirty=1}
@@ -1955,7 +2050,7 @@ function piClear(){PI.ser.forEach(s=>{try{s.ch.removeSeries(s.se)}catch(e){}});P
 function piSeries(ch,P,data){const col=P.color0,pts=[];let se;const st=P.style;
  if(st=='histogram'||st=='columns')se=ch.addHistogramSeries({color:col,base:P.base||0,priceLineVisible:false,lastValueVisible:false,title:P.title});
  else if(st=='area')se=ch.addAreaSeries({lineColor:col,topColor:col+'55',bottomColor:'rgba(0,0,0,0)',lineWidth:P.width,priceLineVisible:false,lastValueVisible:false,title:P.title});
- else se=ch.addLineSeries({color:col,lineWidth:P.width,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,title:P.title,lineType:st=='stepline'?1:0,lineVisible:!(st=='circles'||st=='cross'),pointMarkersVisible:st=='circles'||st=='cross'});
+ else se=ch.addLineSeries({color:col,lineWidth:P.width,priceLineVisible:false,lastValueVisible:!!PM.vw.ial,crosshairMarkerVisible:false,title:P.title,lineType:st=='stepline'?1:0,lineVisible:!(st=='circles'||st=='cross'),pointMarkersVisible:st=='circles'||st=='cross'});
  const oo=P.offset||0;for(let i=0;i<data.length;i++){const j=i-oo,v=j>=0&&j<P.v.length?P.v[j]:NaN;if(isNaN(v)||!isFinite(v))pts.push({time:data[i].time});else{const q={time:data[i].time,value:v};if(P.c[j])q.color=P.c[j];pts.push(q)}}se.setData(pts);return se}
 function piPane(ind,W){const box=$('pm_panes'),d=document.createElement('div');d.style.cssText='position:relative;margin-top:2px';d.innerHTML=`<div style="position:absolute;left:8px;top:4px;z-index:3;font-size:12px;color:#cfd3dc;pointer-events:none">${esc(ind.name)}</div><div></div>`;box.appendChild(d);
  const ch=LightweightCharts.createChart(d.lastChild,{width:W,height:150,layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:12},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:84},timeScale:{visible:false,rightOffset:6}}),main=PM.cur.ch.timeScale(),pts=ch.timeScale();let busy=0;
@@ -2175,7 +2270,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v47 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v49 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
