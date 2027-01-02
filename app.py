@@ -394,6 +394,282 @@ def log_api(path, b):
     return {"error": "unknown"}
 
 
+# ---------- TopstepX trade auto-update (saved logs of your TopstepX accounts) ----------
+TS_HDR = "Id,ContractName,EnteredAt,ExitedAt,EntryPrice,ExitPrice,Fees,PnL,Size,Type,TradeDay,TradeDuration,Commissions"
+TS_LOCK = threading.Lock()
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def pts(x):
+    x = str(x).replace("Z", "+00:00")
+    x = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], x)
+    d = datetime.fromisoformat(x)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def ts_creds():
+    u, k = os.environ.get("TOPSTEPX_USERNAME"), os.environ.get("TOPSTEPX_API_KEY")
+    if not (u and k):
+        raise Exception("TOPSTEPX_USERNAME and TOPSTEPX_API_KEY are not saved on the server (Render: Environment tab).")
+    return u, k
+
+
+def ts_accounts():
+    tok = login(*ts_creds())
+    d = api("/api/Account/search", tok, {"onlyActiveAccounts": True})
+    if d.get("success") is False:
+        raise Exception("TopstepX did not return the accounts (errorCode %s)." % d.get("errorCode"))
+    return [{"id": a.get("id"), "name": a.get("name") or str(a.get("id")), "balance": a.get("balance"), "simulated": a.get("simulated")}
+            for a in d.get("accounts", [])]
+
+
+def ts_fills(tok, acct, a, b):
+    out, seen, t = [], set(), a
+    fm = lambda x: x.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    while t < b:
+        e = min(t + timedelta(days=7), b)
+        d = api("/api/Trade/search", tok, {"accountId": acct, "startTimestamp": fm(t), "endTimestamp": fm(e)})
+        if d.get("success") is False:
+            raise Exception("TopstepX did not return the trades (errorCode %s)." % d.get("errorCode"))
+        for x in d.get("trades", []):
+            if not x.get("voided") and x.get("id") not in seen:
+                seen.add(x.get("id"))
+                out.append(x)
+        t = e
+    out.sort(key=lambda x: (pts(x["creationTimestamp"]), x["id"]))
+    return out
+
+
+def ts_pairs(fills):
+    """TopstepX sends every fill on its own. Match each closing fill with the opening fills (first in, first out) so
+    that every row is one entry and one exit, like the export file."""
+    lots, rows = {}, []
+    for f in fills:
+        cid, side, size0 = f["contractId"], f["side"], int(f["size"])
+        left, px, fee, pnl, t = size0, float(f["price"]), float(f.get("fees") or 0), f.get("profitAndLoss"), pts(f["creationTimestamp"])
+        q = lots.setdefault(cid, [])
+        while left > 0 and q and q[0]["side"] != side:
+            L = q[0]
+            m = min(left, L["left"])
+            long_ = L["side"] == 0
+            root = inst_root(re.sub(r"^CON\.F\.US\.", "", cid).split(".")[0], "MNQ")
+            g = float(pnl) * m / size0 if pnl is not None else (px - L["px"]) * (1 if long_ else -1) * m * INSTR[root]["pv"]
+            rows.append({"id": "api-%s-%s" % (f["id"], L["id"]), "cid": cid, "et": L["t"], "xt": t, "ep": L["px"], "xp": px, "size": m,
+                         "long": long_, "fees": L["fee"] * m / L["size"] + fee * m / size0, "pnl": g})
+            L["left"] -= m
+            left -= m
+            if L["left"] <= 0:
+                q.pop(0)
+        if left > 0:
+            q.append({"side": side, "px": px, "left": left, "size": left, "t": t, "fee": fee * left / size0, "id": f["id"]})
+    rows.sort(key=lambda r: (r["xt"], r["et"]))
+    return rows
+
+
+def ts_cname(cid):
+    m = re.match(r"^CON\.F\.US\.([A-Z0-9]+)\.([FGHJKMNQUVXZ])(\d{2})$", cid or "")
+    return (m.group(1) + m.group(2) + m.group(3)[-1]) if m else (cid or "").split(".")[-1]
+
+
+def ts_line(r):
+    from zoneinfo import ZoneInfo
+    f = lambda d: d.astimezone(IST).strftime("%m/%d/%Y %H:%M:%S +05:30")
+    day = (r["et"].astimezone(ZoneInfo("America/New_York")) + timedelta(hours=6)).strftime("%m/%d/%Y 00:00:00 -06:00")
+    dur = int((r["xt"] - r["et"]).total_seconds())
+    return ",".join([r["id"], ts_cname(r["cid"]), f(r["et"]), f(r["xt"]), "%.9f" % r["ep"], "%.9f" % r["xp"], "%.4f" % r["fees"],
+                     "%.9f" % r["pnl"], str(r["size"]), "Long" if r["long"] else "Short", day,
+                     "%02d:%02d:%02d.0000000" % (dur // 3600, dur % 3600 // 60, dur % 60), "0.0000"])
+
+
+def ts_last_exit(text):
+    import csv, io
+    rd = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+    if not rd:
+        return None, None
+    h = [x.strip().lower() for x in rd[0]]
+    if "exitedat" not in h:
+        return None, h
+    i, best = h.index("exitedat"), None
+    for w in rd[1:]:
+        m = re.match(r"(\d\d)/(\d\d)/(\d{4}) (\d\d):(\d\d):(\d\d) ([+-]\d\d):(\d\d)", w[i].strip()) if len(w) > i else None
+        if m:
+            sg = -1 if m.group(7)[0] == "-" else 1
+            tz = timezone(sg * timedelta(hours=abs(int(m.group(7))), minutes=int(m.group(8))))
+            t = datetime(int(m.group(3)), int(m.group(1)), int(m.group(2)), int(m.group(4)), int(m.group(5)), int(m.group(6)), tzinfo=tz)
+            if best is None or t > best:
+                best = t
+    return best, h
+
+
+TS_CACHE = {}
+
+
+def ts_entries(text):
+    """(entry time, entry price) of every trade row in a TopstepX export log."""
+    import csv, io
+    rd = list(csv.reader(io.StringIO((text or "").lstrip("\ufeff"))))
+    if not rd:
+        return []
+    h = [x.strip().lower() for x in rd[0]]
+    if "enteredat" not in h or "entryprice" not in h:
+        return []
+    ie, ip, out = h.index("enteredat"), h.index("entryprice"), []
+    for w in rd[1:]:
+        m = re.match(r"(\d\d)/(\d\d)/(\d{4}) (\d\d):(\d\d):(\d\d) ([+-]\d\d):(\d\d)", w[ie].strip()) if len(w) > max(ie, ip) else None
+        if m:
+            sg = -1 if m.group(7)[0] == "-" else 1
+            tz = timezone(sg * timedelta(hours=abs(int(m.group(7))), minutes=int(m.group(8))))
+            t = datetime(int(m.group(3)), int(m.group(1)), int(m.group(2)), int(m.group(4)), int(m.group(5)), int(m.group(6)), tzinfo=tz)
+            try:
+                out.append((t.timestamp(), round(float(w[ip]), 4)))
+            except ValueError:
+                pass
+    return out
+
+
+def ts_recent(tok, acct):
+    c = TS_CACHE.get(acct)
+    if c and time.time() - c[0] < 600:
+        return c[1]
+    now = datetime.now(timezone.utc)
+    p = ts_pairs(ts_fills(tok, acct, now - timedelta(days=45), now + timedelta(minutes=1)))
+    TS_CACHE[acct] = (time.time(), p)
+    return p
+
+
+def ts_score(pairs, ent):
+    """How many of the account's recent entries (inside the time span the log covers) are also in the log."""
+    if not ent:
+        return 0, 0
+    lo, hi = min(e[0] for e in ent), max(e[0] for e in ent)
+    by = {}
+    for t, px in ent:
+        by.setdefault(px, []).append(t)
+    chk = [p for p in pairs if lo - 3 <= p["et"].timestamp() <= hi + 3]
+    ok = sum(1 for p in chk if any(abs(t - p["et"].timestamp()) <= 3 for t in by.get(round(p["ep"], 4), [])))
+    return ok, len(chk)
+
+
+def ts_suggest(tok, accts, logs):
+    out = {}
+    ents = {n: ts_entries(kv_get("log:" + n) or "") for n in logs}
+    for a in accts:
+        try:
+            pr = ts_recent(tok, a["id"])
+        except Exception:
+            continue
+        best = None
+        for n, e in ents.items():
+            ok, chk = ts_score(pr, e)
+            if ok >= 3 and ok >= 0.5 * chk and (best is None or ok > best["matched"]):
+                best = {"log": n, "matched": ok, "checked": chk}
+        if best:
+            out[str(a["id"])] = best
+    return out
+
+
+def ts_sync_one(tok, acct, log):
+    key = "log:" + log
+    old = kv_get(key) or ""
+    last, h = ts_last_exit(old) if old.strip() else (None, None)
+    if old.strip() and (not h or "exitedat" not in h):
+        raise Exception('The saved log "%s" is not a TopstepX export file, so it cannot be updated automatically.' % log)
+    now = datetime.now(timezone.utc)
+    a = max((last - timedelta(hours=36)) if last else now - timedelta(days=30), now - timedelta(days=120))
+    rows = ts_pairs(ts_fills(tok, acct, a, now + timedelta(minutes=1)))
+    new = [r for r in rows if last is None or int(r["xt"].timestamp()) > int(last.timestamp())]
+    if not new:
+        return 0
+    body = old if old.strip() else "\ufeff" + TS_HDR + "\n"
+    if not body.endswith("\n"):
+        body += "\n"
+    kv_set(key, body + "\n".join(ts_line(r) for r in new) + "\n")
+    return len(new)
+
+
+def ts_sync_all():
+    if not TS_LOCK.acquire(blocking=False):
+        return {"busy": True}
+    try:
+        links, res, errs = kv_get("tslinks") or {}, {}, {}
+        if links:
+            tok = login(*ts_creds())
+            for acct, l in links.items():
+                try:
+                    res[l["log"]] = ts_sync_one(tok, int(acct), l["log"])
+                except Exception as e:
+                    errs[l["log"]] = str(e)[:300]
+        st = {"at": int(time.time()), "res": res, "errs": errs}
+        kv_set("tsstat", st)
+        return {"ok": True, **st}
+    except Exception as e:
+        st = {"at": int(time.time()), "res": {}, "errs": {"all": str(e)[:300]}}
+        kv_set("tsstat", st)
+        return {"ok": False, **st}
+    finally:
+        TS_LOCK.release()
+
+
+def ts_auto():
+    time.sleep(90)
+    while True:
+        try:
+            if kv_get("tslinks") and os.environ.get("TOPSTEPX_USERNAME") and os.environ.get("TOPSTEPX_API_KEY"):
+                ts_sync_all()
+        except Exception:
+            pass
+        time.sleep(900)
+
+
+def tsa_api(path, b):
+    if path == "/api/tsa_accounts":
+        out = {"links": kv_get("tslinks") or {}, "logs": sorted(k[4:] for k in kv_keys("log:")), "stat": kv_get("tsstat")}
+        try:
+            out["accounts"] = ts_accounts()
+            try:
+                tok = login(*ts_creds())
+                un = [a for a in out["accounts"] if str(a["id"]) not in out["links"]]
+                out["sugg"] = ts_suggest(tok, un, [n for n in out["logs"] if n not in {v["log"] for v in out["links"].values()}]) if un else {}
+            except Exception:
+                out["sugg"] = {}
+        except Exception as e:
+            out["error"] = str(e)[:300]
+        return out
+    if path == "/api/tsa_link":
+        links = kv_get("tslinks") or {}
+        lg = b.get("log") or ""
+        if lg == "__new__":
+            lg = clean(b.get("name") or "TopstepX " + str(b.get("acct")))
+        if lg:
+            lg = clean(lg)
+            for k, v in links.items():
+                if v["log"] == lg and k != str(b["acct"]):
+                    return {"ok": False, "msg": 'The log "%s" is already kept up to date by another TopstepX account (%s). Two accounts cannot share one log.' % (lg, v.get("name") or k), "links": links}
+            old = kv_get("log:" + lg) or ""
+            ver = "new"
+            if old.strip() and b.get("log") != "__new__":
+                try:
+                    ok, chk = ts_score(ts_recent(login(*ts_creds()), int(b["acct"])), ts_entries(old))
+                except Exception as e:
+                    return {"ok": False, "msg": str(e)[:300], "links": links}
+                if chk == 0:
+                    ver = "unknown"
+                elif ok >= 0.5 * chk:
+                    ver = "match"
+                elif not b.get("force"):
+                    return {"ok": False, "mismatch": True, "matched": ok, "checked": chk, "log": lg, "links": links}
+                else:
+                    ver = "forced"
+            links[str(b["acct"])] = {"log": lg, "name": b.get("name") or "", "ver": ver}
+        else:
+            links.pop(str(b["acct"]), None)
+        kv_set("tslinks", links)
+        return {"ok": True, "links": links}
+    if path == "/api/tsa_sync":
+        return ts_sync_all()
+    return {"error": "unknown"}
+
+
 def open_dir(b):
     d = os.path.join(ROOT, clean(b.get("folder", "")))
     if not os.path.isdir(d):
@@ -682,6 +958,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(lib_api(self.path, b)).encode(), "application/json")
             if self.path.startswith("/api/plan_"):
                 return self.send(200, json.dumps(plan_api(self.path, b)).encode(), "application/json")
+            if self.path.startswith("/api/tsa_"):
+                return self.send(200, json.dumps(tsa_api(self.path, b)).encode(), "application/json")
             if self.path.startswith("/api/log_"):
                 return self.send(200, json.dumps(log_api(self.path, b)).encode(), "application/json")
             if self.path == "/api/notes_get":
@@ -752,7 +1030,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v57</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v59</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -819,7 +1097,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><select id="instsel" onchange="setInstSel(this.value)" title="Show the trades of one instrument only"><option value="all">All instruments</option><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v57</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v59</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -833,7 +1111,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <button type="button" onclick="testTS()">Test TopstepX connection</button><div id="tsres" class="mu" style="line-height:1.5"></div>
 </div>
 <main><div id="left"><div id="flt"></div><div id="list"><div class="it">Enter login, then choose your CSV.</div></div></div>
-<div id="right"><div id="bar"></div><div id="st"></div><div id="dash"></div><div id="chart" style="display:none"></div><div id="det" style="display:none"></div><div id="note" style="display:none"></div><div id="sum" style="display:none"></div><div id="jr" style="display:none"></div><div id="ac" style="display:none"></div><div id="pt" style="display:none"></div><div id="hb" style="display:none"></div><div id="pm" style="display:none"></div><div id="rp" style="display:none"></div></div></main><div id="toast"></div>
+<div id="right"><div id="bar"></div><div id="st"></div><div id="dash"></div><div id="chart" style="display:none"></div><div id="det" style="display:none"></div><div id="note" style="display:none"></div><div id="sum" style="display:none"></div><div id="jr" style="display:none"></div><div id="tsa" style="display:none"></div><div id="ac" style="display:none"></div><div id="pt" style="display:none"></div><div id="hb" style="display:none"></div><div id="pm" style="display:none"></div><div id="rp" style="display:none"></div></div></main><div id="toast"></div>
 <script>
 const CLOUD=__CLOUD__;
 const $=id=>document.getElementById(id);
@@ -1091,7 +1369,28 @@ async function loadAccts(){if(!cmp.data){cmp.loading=true;renderAccts()}
   cmp.data=data;cmp.err='';if(!cmp.sel){try{cmp.sel=JSON.parse(localStorage.cmpSel||'null')}catch(e){}}
   cmp.sel=(cmp.sel||Object.keys(data)).filter(n=>data[n]);if(!cmp.sel.length)cmp.sel=Object.keys(data)}catch(e){cmp.err=e.message}
  cmp.loading=false;renderAccts()}
-function showAccts(){setView('accts');if(cmp.data)renderAccts();loadAccts();st('')}
+/* ===== TopstepX auto-update of saved logs ===== */
+const TSA={d:null,busy:0};
+const tsaAgo=t=>{if(!t)return 'never';const m=Math.round((Date.now()/1000-t)/60);return m<1?'just now':m<90?m+' min ago':Math.round(m/60)+' h ago'};
+async function tsaUI(){const el=$('tsa');if(!el)return;if(!TSA.d)el.innerHTML='<div class="cd2" style="margin-bottom:12px"><div class="mu">Checking your TopstepX accounts...</div></div>';
+ try{TSA.d=await(await fetch('/api/tsa_accounts',{method:'POST',body:'{}'})).json()}catch(e){TSA.d={error:e.message}}tsaDraw()}
+function tsaDraw(){const el=$('tsa'),d=TSA.d;if(!el||!d)return;const L=d.links||{},st=d.stat;
+ if(d.error){el.innerHTML=`<div class="cd2" style="margin-bottom:12px"><b>TopstepX auto-update</b><div class="note2" style="margin-top:8px">${esc(d.error)}</div></div>`;return}
+ const rows=(d.accounts||[]).map(a=>{const l=L[a.id],cur=l?l.log:'';return `<tr><td><b>${esc(a.name)}</b>${a.simulated?' <span class="mu">(practice)</span>':''}${l&&l.ver?` <span class="mu" style="font-size:11px">${{match:'&#10003; trades match',unknown:'could not verify',forced:'linked anyway',new:'new log'}[l.ver]||''}</span>`:''}${!l&&(d.sugg||{})[a.id]?`<div style="margin-top:4px"><button onclick="tsaLink(${a.id},'${esc(d.sugg[a.id].log).replace(/'/g,'&#39;')}',this.dataset.n)" data-n="${esc(a.name)}" style="padding:2px 8px">Looks like "${esc(d.sugg[a.id].log)}" (${d.sugg[a.id].matched} of ${d.sugg[a.id].checked} recent trades match). Use it</button></div>`:''}</td><td><select onchange="tsaLink(${a.id},this.value,this.options[this.selectedIndex].dataset.n)" data-n="${esc(a.name)}"><option value="" data-n="${esc(a.name)}">Do not update</option>${(d.logs||[]).map(n=>`<option value="${esc(n)}" data-n="${esc(a.name)}" ${n==cur?'selected':''}>${esc(n)}</option>`).join('')}<option value="__new__" data-n="${esc(a.name)}">+ New log named "${esc(a.name)}"</option></select></td></tr>`}).join('');
+ const res=st&&st.res?Object.entries(st.res).map(([k,v])=>`${esc(k)}: ${v?'+'+v+' new':'up to date'}`).join(' &nbsp;|&nbsp; '):'',er=st&&st.errs?Object.entries(st.errs).map(([k,v])=>`<div class="note2" style="margin-top:6px">${esc(k)}: ${esc(v)}</div>`).join(''):'';
+ el.innerHTML=`<div class="cd2" style="margin-bottom:12px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><b>TopstepX auto-update</b><span class="mu">Pick the saved log for each TopstepX account. New trades are added by themselves about every 15 minutes, no upload needed.</span><button onclick="tsaSync()" style="margin-left:auto" ${TSA.busy?'disabled':''}>${TSA.busy?'Updating...':'Update now'}</button></div>
+ ${rows?`<table class="rt" style="margin-top:8px"><tr><th>TopstepX account</th><th>Saved log to keep updated</th></tr>${rows}</table>`:'<div class="mu" style="margin-top:8px">No active TopstepX accounts were returned.</div>'}
+ <div class="mu" style="margin-top:8px">Last update: ${tsaAgo(st&&st.at)}${res?' | '+res:''}. Only TopstepX accounts can be updated this way; other firms (Lucid and so on) still need their CSV upload.</div>${er}</div>`}
+async function tsaLink(id,log,name,force){try{const r=await(await fetch('/api/tsa_link',{method:'POST',body:JSON.stringify({acct:id,log,name,force:!!force})})).json();if(TSA.d&&r.links)TSA.d.links=r.links;
+ if(r.mismatch){tsaDraw();if(confirm('The saved log "'+r.log+'" does not look like this TopstepX account. Only '+r.matched+' of '+r.checked+' of its recent trades are in that log.\n\nYou may have picked the wrong log. Link it anyway?'))return tsaLink(id,log,name,true);return}
+ if(r.ok===false){tsaDraw();toast(r.msg||'Could not link.');return}
+ if(log&&log!=''){await tsaSync()}else tsaDraw()}catch(e){toast('Could not save that choice.')}}
+async function tsaSync(quiet){if(TSA.busy)return;TSA.busy=1;tsaDraw();let r=null;try{r=await(await fetch('/api/tsa_sync',{method:'POST',body:'{}'})).json()}catch(e){}TSA.busy=0;
+ if(r&&!r.busy){const n=Object.values(r.res||{}).reduce((a,b)=>a+b,0);if(TSA.d){TSA.d.stat={at:r.at,res:r.res,errs:r.errs}}
+  if(n>0){try{await loadLogs()}catch(e){}cmp.data=null;if(curView=='accts')loadAccts();const ch=Object.keys(r.res||{}).filter(k=>r.res[k]>0);if(csvName&&ch.includes(csvName)){try{const g=await(await fetch('/api/log_get',{method:'POST',body:JSON.stringify({name:csvName})})).json();if(g.csv)openCsv(g.csv,csvName)}catch(e){}}if(!quiet||n)toast('TopstepX: '+n+' new trades added.')}
+  else if(!quiet)toast(Object.keys(r.errs||{}).length?'TopstepX update had a problem. See the Accounts tab.':'Already up to date.')}
+ tsaDraw()}
+function showAccts(){setView('accts');if(cmp.data)renderAccts();loadAccts();tsaUI();st('')}
 function togAcct(i){const n=acctNames()[i],k=cmp.sel.indexOf(n);k>=0?cmp.sel.splice(k,1):cmp.sel.push(n);try{localStorage.cmpSel=JSON.stringify(cmp.sel)}catch(e){}renderAccts()}
 function setAcctSel(all){cmp.sel=all?acctNames():[];try{localStorage.cmpSel=JSON.stringify(cmp.sel)}catch(e){}renderAccts()}
 function setCmpRange(v){cmp.range=v;renderAccts()}
@@ -1149,7 +1448,7 @@ function renderAccts(){const box=$('ac'),all=acctNames();
  ${tblHtml}`:'<div class="note2">No account is ticked. Click an account name above to show it on the graphs.</div>'}`}
 let dashRange='all',curView='dash',eqD=null;
 function setView(v){curView=v;sumOn=v=='summary';const tr=v=='trades',dp=(id,on,k)=>{$(id).style.display=on?k:'none'};
- dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('pt',v=='pat','block');dp('hb',v=='hab','block');dp('pm',v=='plan','block');dp('rp',v=='rp','block');if(v!='rp'&&typeof rpLeave=='function')rpLeave();dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
+ dp('dash',v=='dash','block');dp('jr',v=='daily','block');dp('ac',v=='accts','block');dp('tsa',v=='accts','block');dp('pt',v=='pat','block');dp('hb',v=='hab','block');dp('pm',v=='plan','block');dp('rp',v=='rp','block');if(v!='rp'&&typeof rpLeave=='function')rpLeave();dp('sum',v=='summary','block');dp('chart',tr,'block');dp('det',tr,'grid');dp('note',tr,'flex');dp('left',tr,'flex');dp('bar',tr,'flex');
  if(typeof document!='undefined'&&document.querySelectorAll)document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('act',b.dataset.v==v))}
 function showDash(){flt.day='all';setView('dash');renderDash();st('')}
 function showTrades(){const v=view();if(!v.length){setView('trades');renderList();st(trades.length?'No trades match the filters.':'Load a trade CSV first.',1);return}show(sel>=0&&v.includes(sel)?sel:v[0])}
@@ -1379,7 +1678,9 @@ async function smartOpen(x,name){const nw=tkeys(x);let best=null,text=x,target=n
   const sm=olds.find(o=>o.n==name);
   if(!best&&sm){if(confirm(`A saved log called "${name}" already exists, but this file has none of the same trades.\n\nIs it the SAME account with newer trades? Click OK to add the trades to "${name}".\nIs it a DIFFERENT account? Click Cancel to save it as a separate log.`))best={n:name,ov:0,t:tkeys(sm.csv)};else{let q=2;while(logNames.includes(name+' ('+q+')'))q++;target=name+' ('+q+')'}}}catch(e){}
   if(best){target=best.n;const lo=h=>JSON.stringify(h.map(v=>v.trim().toLowerCase()));
-   if(best.t.keys.length&&lo(nw.hdr)==lo(best.t.hdr)){const have=new Set(nw.keys),keep=best.t.rows.filter((w,i)=>!have.has(best.t.keys[i]));text=toCsv(nw.hdr,[...keep,...nw.rows]);
+   if(best.t.keys.length&&lo(nw.hdr)==lo(best.t.hdr)){const have=new Set(nw.keys),tp=v=>{const m=/(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d):(\d\d) ([+-]\d\d):(\d\d)/.exec(v||'');return m?Date.UTC(+m[3],+m[1]-1,+m[2],+m[4],+m[5],+m[6])/1000-(m[7][0]=='-'?-1:1)*(Math.abs(+m[7])*3600+(+m[8])*60):NaN},hx=h=>nw.hdr.map(v=>v.trim().toLowerCase()).indexOf(h),I={e:hx('enteredat'),x:hx('exitedat'),p:hx('entryprice'),q:hx('exitprice'),z:hx('size'),i:hx('id')},sg=new Map();
+    if(I.e>=0&&I.x>=0&&I.i>=0)nw.rows.forEach(w=>{const k=+w[I.p]+'|'+ +w[I.q]+'|'+ +w[I.z];(sg.get(k)||sg.set(k,[]).get(k)).push([tp(w[I.e]),tp(w[I.x])])});
+    const dupApi=w=>I.i>=0&&String(w[I.i]||'').startsWith('api-')&&(sg.get(+w[I.p]+'|'+ +w[I.q]+'|'+ +w[I.z])||[]).some(a=>Math.abs(a[0]-tp(w[I.e]))<=2&&Math.abs(a[1]-tp(w[I.x]))<=2),keep=best.t.rows.filter((w,i)=>!have.has(best.t.keys[i])&&!dupApi(w));text=toCsv(nw.hdr,[...keep,...nw.rows]);
     msg=`Updated saved log "${target}": ${nw.rows.length} trades from this file + ${keep.length} older trades kept.`}
    else msg=`Updated saved log "${target}" with this file.`;
    if(target!=name)msg=`This file has ${best.ov} trades already in "${target}", so I updated that one instead of adding a new file. `+msg}}
@@ -2285,7 +2586,7 @@ function piModalHtml(){return`<div id="pi_modal" style="display:none;position:fi
  <details><summary style="cursor:pointer;font-weight:600">What Pine Script features are supported</summary><div class="mu" style="line-height:1.8;margin-top:8px">${PI_HELP}</div></details></div></div>`}
 
 try{if(localStorage.winlen)$('winlen').value=localStorage.winlen}catch(e){}
-loadLogs();setView('dash');renderDash();
+loadLogs().then(()=>setTimeout(()=>{try{tsaSync(true)}catch(e){}},1500));setView('dash');renderDash();
 /* ===== Replay / backtest: candles come from the saved library (/api/lib_*) ===== */
 var RP={inst:'MNQ',lay:1,tf:'5m',bars:[],i:0,f:0,play:0,speed:60,lib:null,c:[],ch:null,se:null,pl:[],pos:null,trades:[],raf:0,lt:0,stop:0,built:0,ext:0,noMore:0,d0:Infinity,oc:{},poll:null,busy:0,wasRun:0,dset:0,real:null,rl:[]};
 const RP_TF={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240},RP_N={'1m':150,'5m':150,'15m':120,'30m':100,'1h':90,'4h':60},
@@ -2494,9 +2795,10 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v57 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v59 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
     threading.Thread(target=lib_auto, daemon=True).start()
+    threading.Thread(target=ts_auto, daemon=True).start()
     srv.serve_forever()
