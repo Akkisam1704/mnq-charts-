@@ -325,6 +325,22 @@ def plan_api(path, b):
     if path == "/api/plan_del":
         kv_del(pre + d)
         return {"ok": True}
+    if path == "/api/plan_snap_get":
+        return {"snaps": kv_get("psnap:" + d) or {}}
+    if path == "/api/plan_snap_put":
+        img = str(b.get("img", ""))
+        if not img.startswith("data:image/") or len(img) > 900000:
+            return {"error": "picture too large or not a picture"}
+        cur = kv_get("psnap:" + d) or {}
+        cur[clean(b.get("key", ""))] = {"img": img, "ts": int(b.get("ts") or time.time()), "cut": int(b.get("cut") or 0)}
+        kv_set("psnap:" + d, cur)
+        return {"ok": True}
+    if path == "/api/plan_snap_del":
+        cur = kv_get("psnap:" + d) or {}
+        for k in [k for k in cur if k.startswith(str(b.get("prefix", "")))]:
+            cur.pop(k)
+        kv_set("psnap:" + d, cur)
+        return {"ok": True}
     return {"error": "unknown"}
 
 
@@ -1045,7 +1061,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v62</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v63</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -1112,7 +1128,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><select id="instsel" onchange="setInstSel(this.value)" title="Show the trades of one instrument only"><option value="all">All instruments</option><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v62</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v63</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -1939,7 +1955,7 @@ function pmShow(){if(!PM.sum)return;const S=PM.sum,tz=$('disptz').value;
  $('pm_strip').innerHTML=`<div class="cd2" style="padding:10px 14px"><div class="mu">Current price</div><div style="font-size:22px;font-weight:700" id="pm_px">${pmF(PM.fb?PM.fb.close:S.price)}</div><div class="mu" style="font-size:11px">${esc(S.contract||PM.inst)}</div></div>`+Object.keys(PM_TF).map(k=>{const o=S.out[k],c=o.lc;if(!c)return '';const up=c.close>=c.open,cl=up?'w':'l',t=c.u+PM_TF[k]*60;return `<div class="cd2 cl" onclick="pmTf('${k}')" style="padding:10px 14px;cursor:pointer;${k==PM.tf?'border-color:#4c8dff;background:#1a2030':''}"><div class="mu">${k} last close</div><div style="font-size:22px;font-weight:700" class="${cl}">${pmF(c.close)}</div><div class="mu" style="font-size:11px">${up?'up':'down'} ${pmF(Math.abs(c.close-c.open))} | closed ${pmTm(t,'Asia/Kolkata').slice(7)} IST / ${pmTm(t,PM_NY).slice(7)} NY${o.fm?` | forming: ${pmF(o.fm.close)}`:''}</div></div>`}).join('');
  const lv=PM.lv,ch=(l,v)=>v?`<span class="chip2"><span class="mu">${l}</span> <b>${pmF(v.hi)}</b> / <b>${pmF(v.lo)}</b></span>`:'';
  $('pm_lv').innerHTML=ch('Overnight high / low (from 18:00 NY)',lv.on)+(lv.pd?ch('Previous day '+dlab(lv.pdD)+', 9:30-16:00 NY, high / low',lv.pd)+`<span class="chip2"><span class="mu">Previous day close</span> <b>${pmF(lv.pd.close)}</b></span>`:'');
- document.querySelectorAll('#pm_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==PM.tf));pmDraw()}
+ document.querySelectorAll('#pm_tf button').forEach(b=>b.classList.toggle('on',b.dataset.k==PM.tf));pmDraw();snUI();setTimeout(snCheck,300)}
 
 /* ----- live price on the Plan chart ----- */
 function pmLiveOn(){return curView=='plan'&&!document.hidden&&PM.sum&&PM.asof=='latest'&&PM.date==pmToday()&&!PM.busy&&PM.lvx.every>0}
@@ -1980,6 +1996,42 @@ function pmDraw(){const S=PM.sum;if(!S)return;const k=PM.tf,c=S.out[k].c,dz=$('d
  if(lc&&PM.vw.lc){pl(lc.close,'#4c8dff','Last '+k+' close',0);const d=data.find(x=>x.u==lc.u);C.lcm=d?[{time:d.time,position:'aboveBar',color:'#4c8dff',shape:'arrowDown',text:'Last close '+pmF(lc.close)}]:[]}else C.lcm=[];
  if(PM.vw.lv&&lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(PM.vw.lv&&lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
  if(fresh){const n=Math.min(PM_N[k],data.length);C.ch.timeScale().setVisibleLogicalRange({from:data.length-n,to:data.length+5})}pmTrMk();pmApplyMarkers();piRefresh();DR.dirty=1;if(PM.fb)pmTick()}
+/* ===== Automatic snapshots of the Plan chart: 9:25 NY and 12:30 NY, in 5m, 15m and 30m ===== */
+const SN={busy:0,d:'',snaps:{},slots:[{k:'pre',h:9,m:25,t:'Before the NY open',c:'9:25 NY'},{k:'mid',h:12,m:30,t:'Three hours after the open',c:'12:30 NY'}],tfs:[5,15,30]};
+const snKey=(sl,m)=>PM.inst+'-'+sl.k+'-'+m;
+async function snLoad(){const d=PM.date,i=PM.inst;if(!d)return;try{const r=await(await fetch('/api/plan_snap_get',{method:'POST',body:JSON.stringify({date:d})})).json();if(PM.date==d){SN.snaps=r.snaps||{};SN.d=d+'|'+i}}catch(e){}snUI()}
+function snHave(sl){return SN.tfs.every(m=>SN.snaps[snKey(sl,m)])}
+function snCut(sl){return pmNyAt(PM.date,sl.h,sl.m)}
+function snStatus(sl){const cut=snCut(sl),now=Math.floor(Date.now()/1000);if(snHave(sl)){const x=SN.snaps[snKey(sl,SN.tfs[0])];return 'Saved '+pmTm(x.ts,'Asia/Kolkata')+' IST (candles up to '+pmTm(cut,PM_NY).slice(-5)+' NY)'}
+ if(now<cut)return 'Will be taken by itself at '+sl.c+' ('+pmTm(cut,'Asia/Kolkata').slice(-5)+' IST) while this page is open';
+ if(!PM.B||!PM.sum)return 'Waiting for the candles to load';const L=PM.B[PM.B.length-1];if(L.time<cut-180)return 'Needs candles up to '+sl.c+' (choose "The latest (now)" under Candles up to)';return 'Taking it...'}
+function snUI(){const el=$('pm_snapc');if(!el)return;const inst=PM.inst;
+ el.innerHTML=`<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0">Automatic snapshots</h3><span class="mu">${esc(PM.inst)} | ${esc(dlab(PM.date||''))} | taken by themselves at 9:25 and 12:30 New York time, in 5m, 15m and 30m. If the page was closed, they are made from the saved candles the next time you open this day.</span></div>`+
+ SN.slots.map(sl=>`<div style="margin-top:12px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b>${sl.t} (${sl.c})</b><span class="mu" style="font-size:12px">${esc(snStatus(sl))}</span><button onclick="snRetake('${sl.k}')" style="padding:2px 10px" title="Make this snapshot again from the candles now loaded">Retake</button></div><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px">${SN.tfs.map(m=>{const x=SN.snaps[snKey(sl,m)];return x?`<img src="${x.img}" onclick="snOpen('${snKey(sl,m)}')" title="Click to enlarge" style="width:100%;border:1px solid #232938;border-radius:8px;cursor:zoom-in">`:`<div class="mu" style="border:1px dashed #2a3350;border-radius:8px;padding:26px 10px;text-align:center">${m}m: not taken yet</div>`}).join('')}</div></div>`).join('')}
+function snOpen(k){const x=SN.snaps[k];if(!x)return;let o=$('sn_box');if(!o){o=document.createElement('div');o.id='sn_box';o.style.cssText='position:fixed;inset:0;z-index:200;background:#000d;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;cursor:zoom-out';o.onclick=()=>o.style.display='none';document.body.appendChild(o)}
+ o.innerHTML=`<img src="${x.img}" style="max-width:94vw;max-height:88vh;border-radius:8px"><a href="${x.img}" download="${esc(PM.date)}-${esc(k)}.jpg" onclick="event.stopPropagation()" style="color:#8cb4ff">Download this picture</a>`;o.style.display='flex'}
+async function snRetake(k){const sl=SN.slots.find(x=>x.k==k);if(!sl)return;if(!PM.B||!PM.sum||PM.B[PM.B.length-1].time<snCut(sl)-180){toast('The candles up to '+sl.c+' are not loaded. Choose "The latest (now)" first.');return}await snGen(sl,true)}
+function snCheck(){if(SN.busy||curView!='plan'||!PM.B||!PM.sum||!PM.date||typeof LightweightCharts=='undefined')return;if(SN.d!=PM.date+'|'+PM.inst){if(!SN.loading){SN.loading=1;snLoad().then(()=>{SN.loading=0;snCheck()})}return}
+ const now=Math.floor(Date.now()/1000);for(const sl of SN.slots){if(snHave(sl))continue;const cut=snCut(sl);if(now<cut+3)continue;const L=PM.B[PM.B.length-1];if(L.time<cut-180)continue;const has=PM.B.some(x=>x.time>=cut-60&&x.time<cut);if(!has&&now<cut+90)continue;snGen(sl,false);return}}
+async function snGen(sl,force){if(SN.busy)return;SN.busy=1;const d=PM.date,inst=PM.inst;try{const cut=snCut(sl),Bc=PM.B.filter(x=>x.time<cut);if(Bc.length<30)throw new Error('few candles');
+  for(const m of SN.tfs){if(!force&&SN.snaps[snKey(sl,m)])continue;const img=await snRender(Bc,m,cut,sl),rec={img,ts:Math.floor(Date.now()/1000),cut};
+   await fetch('/api/plan_snap_put',{method:'POST',body:JSON.stringify({date:d,key:snKey(sl,m),img,ts:rec.ts,cut})});if(PM.date==d&&PM.inst==inst){SN.snaps[snKey(sl,m)]=rec;snUI()}}
+  if(PM.date==d)toast('Snapshots saved for '+sl.c+' ('+inst+')')}catch(e){SN.err=e.message;console.log('snapshot failed',e)}SN.busy=0;snUI()}
+async function snRender(Bc,m,cut,sl){const W=1040,H=600,dz=$('disptz').value,cs=pmAgg(Bc,m),N={5:110,15:90,30:80}[m],oc={},up=$('cup').value,dn=$('cdn').value;
+ const div=document.createElement('div');div.style.cssText='position:fixed;left:-12000px;top:0;width:'+W+'px;height:'+H+'px';document.body.appendChild(div);
+ const ch=LightweightCharts.createChart(div,{width:W,height:H,layout:{background:{color:'#0f1115'},textColor:'#cfd3dc',fontSize:13},grid:{vertLines:{color:'#1c2029'},horzLines:{color:'#1c2029'}},rightPriceScale:{minimumWidth:84},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:6}}),
+  se=ch.addCandlestickSeries({upColor:up,downColor:dn,wickUpColor:up,wickDownColor:dn,borderUpColor:up,borderDownColor:dn,borderVisible:false});csApply(ch,se);
+ const data=cs.map(x=>{const h=Math.floor(x.u/3600);oc[h]??=off(dz,h*3600000);return{time:x.u+oc[h],open:x.open,high:x.high,low:x.low,close:x.close,u:x.u}});se.setData(data);
+ const lv=pmLevels(Bc,PM.date,cut),pl=(p,col,t,ls)=>{if(p!=null)se.createPriceLine({price:p,color:col,lineStyle:ls??2,lineWidth:1,title:t})};
+ if(lv.on){pl(lv.on.hi,'#b388ff','ON high');pl(lv.on.lo,'#b388ff','ON low')}if(lv.pd){pl(lv.pd.hi,'#ffb74d','PD high');pl(lv.pd.lo,'#ffb74d','PD low');pl(lv.pd.close,'#8b93a7','PD close',1)}
+ ch.timeScale().setVisibleLogicalRange({from:Math.max(0,data.length-N),to:data.length+6});
+ await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+ const shot=ch.takeScreenshot(),hd=Math.round(38*shot.width/W),out=document.createElement('canvas');out.width=shot.width;out.height=shot.height+hd;const g=out.getContext('2d'),k=shot.width/W;
+ g.fillStyle='#0f1115';g.fillRect(0,0,out.width,out.height);g.fillStyle='#e6e9f2';g.font=(15*k)+'px sans-serif';g.textBaseline='middle';
+ g.fillText(PM.inst+'  '+m+'m  |  '+dlab(PM.date)+'  |  '+sl.t+' ('+sl.c+')  |  candles up to '+pmTm(cut-60,PM_NY).slice(-5)+' NY',12*k,hd/2);g.drawImage(shot,0,hd);
+ try{if(!DR.hide&&PM.dr&&PM.dr.length){DX.ov={ch,se,data,us:data.map(x=>x.u),s:m*60};g.save();g.translate(0,hd);g.scale(k,k);g.beginPath();g.rect(0,0,W-84,H-28);g.clip();PM.dr.forEach(sh=>{try{drShape(g,sh,W-84,H-28,false)}catch(e){}});g.restore()}}catch(e){}finally{DX.ov=null}
+ const url=out.toDataURL('image/jpeg',.8);try{ch.remove()}catch(e){}div.remove();return url}
+setInterval(()=>{try{snCheck()}catch(e){}},12000);
 /* ===== My own trades of the Plan day, drawn on the Plan chart ===== */
 const PMT={src:'auto'};try{PMT.src=localStorage.pmTs||'auto'}catch(e){}
 function pmTrSrc(){if(PMT.src=='off')return null;const o=rrSrcs();return o.find(x=>x[0]==PMT.src)||o[0]||null}
@@ -2069,6 +2121,7 @@ function pmBuild(){PM.date=pmToday();try{PM.tf=localStorage.pmTf||PM.tf}catch(e)
  <div style="margin-bottom:10px"><button id="pi_btn" onclick="piToggle()">Indicators (0)</button> <span class="mu">Write your own indicators in Pine Script and add them to this chart.</span><div id="pi_panel" class="cd2" style="display:none;margin-top:8px;padding:10px 14px"></div></div><div style="display:flex;gap:8px;align-items:flex-start">${drToolbar()}<div id="pm_wrap" data-dxh="pm" style="position:relative;flex:1;min-width:0"><div id="pm_ch" style="width:100%;height:560px"></div><canvas id="pm_cv" style="position:absolute;left:0;top:0;pointer-events:none;z-index:5"></canvas><div id="pm_leg" style="position:absolute;left:10px;top:8px;z-index:6;pointer-events:none;font-size:12px;color:#cfd3dc;line-height:1.5;text-shadow:0 0 4px #000"></div><div id="pm_panes"></div></div></div></div>
  <div class="cd2" id="pm_notes" style="flex:0 1 460px;min-width:320px;display:none"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><b>Notes for this day</b><button onclick="pmNotes()">Hide &rsaquo;</button></div><div id="pm_rem"></div><h3 style="font-size:15px;margin:0">Before the NY open</h3><div class="mu" style="margin:8px 0 4px">My bias</div><div id="pm_bias" style="display:flex;gap:6px;flex-wrap:wrap">${PM_BIAS.map(k=>`<button data-k="${k}" onclick="pmPickB('${k}')">${k}</button>`).join('')}</div>${ta('pm_lvl','Key levels I am watching',64,'Support, resistance, where I expect reactions')}${ta('pm_plan','My plan: what I will trade, and what I will NOT trade',110,'If price does X at level Y, I will... I will not trade if...')}${ta('pm_obs','What I observe (structure, overnight, news)',110,'')}<div id="pm_snap"></div>
  <h3 style="font-size:15px;margin:22px 0 0;border-top:1px solid #232938;padding-top:14px">End of the day</h3><div class="mu" style="margin:8px 0 4px">Did I follow my plan?</div><div id="pm_fol" style="display:flex;gap:6px">${PM_FOL.map(k=>`<button data-k="${k}" onclick="pmPickF('${k}')">${k}</button>`).join('')}</div>${ta('pm_what','What happened (observations)',110,'')}${ta('pm_concl','Conclusions: what I did right, what I would change',110,'')}${ta('pm_next','Note to myself for the next session (shown at the top of tomorrow\'s plan)',64,'')}<div id="pm_sv" class="mu" style="margin-top:10px"></div></div></div>
+ <div class="cd2" id="pm_snapc" style="margin-top:14px"></div>
  <div class="cd2" style="margin-top:14px;overflow-x:auto"><h3>Past plans and reviews <span class="mu">(click a day to open it)</span></h3><div id="pm_h"></div></div>`;
  PM.built=1;PM.dr=[];try{PM.nopen=localStorage.pmNo=='1'}catch(e){}try{PM.dh=+localStorage.pmDh||0;const v=JSON.parse(localStorage.pmVw||'null');if(v)Object.assign(PM.vw,v);const e=localStorage.pmLiveS;if(e!=null)PM.lvx.every=+e}catch(e){}$('pm_ls').value=String(PM.lvx.every);try{if(INST[localStorage.pmInst])PM.inst=localStorage.pmInst}catch(e){}$('pm_in').value=PM.inst;pmDataUI();pmVwUI();htfUI();setInterval(()=>{if(HT.o.on&&HT.o.left&&curView=='plan')DR.dirty=1},1000);pmLiveUI();setTimeout(pmLiveRun,3000);pmNoteUI();new ResizeObserver(()=>pmFit()).observe($('pm_wrap'));$('pm_ch').style.height=pmH()+'px';drInit();document.body.insertAdjacentHTML('beforeend',piModalHtml());setInterval(()=>{if(curView=='plan'&&PM.asof=='latest'&&PM.date==pmToday()&&!document.hidden&&(!PM.lvx.every||Date.now()-PM.lastFull>300000))pmBars()},30000)}
 async function showPlan(){setView('plan');if(!PM.built)pmBuild();st('');if(!PI.loaded)piLoad();pmTrUI();if(!cmp.data)loadAccts().then(()=>{pmTrUI();pmTrRe()});await pmLoadPlan();if(!PM.sum)pmBars();else pmShow()}
@@ -2128,8 +2181,8 @@ function csUI(el){const col=(k,l,fb)=>`<label style="flex-direction:row;display:
  <div style="margin-top:10px"><button onclick="CS=CSD();csSave();csUI($('cs_pn'))">Reset to defaults</button></div>`}
 /* ===== the drawing engine works on the Plan chart and on every Replay chart ===== */
 const DX={k:'pm',pi:0,
- get c(){return this.k=='pm'?PM.cur:rpCtx(RP.P[this.pi])},
- get s(){if(this.k=='pm')return PM.dr;if(RP.drI!=RP.inst){RP.dr=rpDrLoad();RP.drI=RP.inst}return RP.dr},set s(v){if(this.k=='pm')PM.dr=v;else{RP.dr=v;RP.drI=RP.inst}},
+ get c(){return this.ov||(this.k=='pm'?PM.cur:rpCtx(RP.P[this.pi]))},
+ get s(){if(this.k=='pm'||this.ov)return PM.dr;if(RP.drI!=RP.inst){RP.dr=rpDrLoad();RP.drI=RP.inst}return RP.dr},set s(v){if(this.k=='pm')PM.dr=v;else{RP.dr=v;RP.drI=RP.inst}},
  dirty(){if(this.k=='pm')pmDirty();else rpDrSave()},
  el(){return this.k=='pm'?$('pm_ch'):$('rp_ch'+(this.pi||''))},cv(){return this.k=='pm'?$('pm_cv'):$('rp_cv'+this.pi)},wrap(){return this.k=='pm'?$('pm_wrap'):$('rp_pn'+this.pi)},
  on(){return this.k=='pm'?curView=='plan':curView=='rp'},inst(){return this.k=='pm'?PM.inst:RP.inst},q(id){return $(id+(this.k=='rp'?'_r':''))},
@@ -2874,7 +2927,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v62 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v63 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
