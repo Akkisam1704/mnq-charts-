@@ -1045,7 +1045,7 @@ class H(BaseHTTPRequestHandler):
         self.send(code, json.dumps(out).encode(), "application/json")
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v61</title>
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>MNQ Trade Charts v62</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#0b0d11;color:#dde1ea}
@@ -1112,7 +1112,7 @@ input[type=color]{padding:2px;width:46px;height:34px;cursor:pointer}
 <div class="topr"><select id="instsel" onchange="setInstSel(this.value)" title="Show the trades of one instrument only"><option value="all">All instruments</option><option value="MNQ">MNQ</option><option value="MES">MES</option><option value="MGC">MGC</option></select><div style="position:relative"><button id="slogb" type="button">Saved logs &#9662;</button><div id="slogm" style="display:none;position:absolute;z-index:50;top:100%;right:0;margin-top:6px;min-width:320px;max-height:320px;overflow:auto;background:#141821;border:1px solid #2a3142;border-radius:8px"></div></div>
 <label class="btn">Upload CSV<input id="f" type="file" accept=".csv" hidden></label>
 <button id="setb" type="button" onclick="toggleSet()">&#9881; Settings</button>
-<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v61</div></div>
+<a id="lo" href="/logout" style="display:none;color:#9aa3b8;font-size:12px">Log out</a><div id="ver">v62</div></div>
 </header>
 <div id="setp">
 <label>TopstepX username<input id="u" autocomplete="off"></label>
@@ -1997,8 +1997,8 @@ function pmTrMk(){const C=PM.cur,sm=$('pm_tsum');if(!C||!C.us){return}C.tm=[];C.
 function trDraw(g,PW,PH){const C=PM.cur;if(!C||!C.tl||!C.tl.length)return;const ts=C.ch.timeScale();g.save();g.lineWidth=1.5;g.setLineDash([5,4]);
  C.tl.forEach(q=>{if(q.i<0||q.j<0)return;const xa=ts.logicalToCoordinate(q.i),xb=ts.logicalToCoordinate(q.j),ya=C.se.priceToCoordinate(q.ep),yb=C.se.priceToCoordinate(q.xp);if([xa,xb,ya,yb].some(v=>v==null))return;g.strokeStyle=q.col;g.globalAlpha=.85;g.beginPath();g.moveTo(xa,ya);g.lineTo(xb,yb);g.stroke();g.setLineDash([]);g.fillStyle='#ffb74d';g.beginPath();g.arc(xa,ya,3,0,7);g.fill();g.fillStyle=q.col;g.beginPath();g.arc(xb,yb,3,0,7);g.fill();g.setLineDash([5,4])});g.restore()}
 /* ===== Higher-timeframe candles drawn hollow on a lower-timeframe Plan chart ===== */
-const HT_TF=[5,15,30,60,240],HT_NM={5:'5m',15:'15m',30:'30m',60:'1h',240:'4h'},htfDef=()=>({ver:2,on:1,tf:{5:0,15:1,30:1,60:0,240:0},col:{5:'#ffd54f',15:'#4c8dff',30:'#ff9800',60:'#ab47bc',240:'#26c6da'},mode:'tf',up:'#26a69a',dn:'#ef5350',w:1.5,ls:'solid',fill:0,fade:.6,wick:0,bw:100,n:0,lbl:1,left:0,open:0,range:0}),HT={o:htfDef(),nc:{},loaded:0};
-function htfLoad(){if(HT.loaded)return;HT.loaded=1;try{const v=JSON.parse(localStorage.pmHtf||'null');if(v){const d=htfDef(),m={tf:{...d.tf,...(v.tf||{})},col:{...d.col,...(v.col||{})}};HT.o=(v.ver||0)>=2?{...d,...v,...m}:{...d,on:v.on==null?1:v.on,...m}}}catch(e){}}
+const HT_TF=[5,15,30,60,240],HT_NM={5:'5m',15:'15m',30:'30m',60:'1h',240:'4h'},htfDef=()=>({ver:2,on:1,tf:{5:0,15:1,30:1,60:0,240:0},col:{5:'#ffd54f',15:'#4c8dff',30:'#ff9800',60:'#ab47bc',240:'#26c6da'},mode:'tf',up:'#26a69a',dn:'#ef5350',w:1.5,ls:'solid',fill:0,fade:.6,wick:0,wk:{5:0,15:0,30:0,60:0,240:0},bw:100,n:0,lbl:1,left:0,open:0,range:0}),HT={o:htfDef(),nc:{},loaded:0};
+function htfLoad(){if(HT.loaded)return;HT.loaded=1;try{const v=JSON.parse(localStorage.pmHtf||'null');if(v){const d=htfDef(),m={tf:{...d.tf,...(v.tf||{})},col:{...d.col,...(v.col||{})},wk:{...d.wk,...(v.wk||(v.wick?{5:1,15:1,30:1,60:1,240:1}:{}))}};HT.o=(v.ver||0)>=2?{...d,...v,...m}:{...d,on:v.on==null?1:v.on,...m}}}catch(e){}}
 function htfSave(){try{localStorage.pmHtf=JSON.stringify(HT.o)}catch(e){}}
 function htfTog(){const e=$('pm_hc');const o=e.style.display=='none';if(o)htfUI();e.style.display=o?'block':'none'}
 function htfUI(){const e=$('pm_hc');if(!e)return;htfLoad();const o=HT.o,m=PM_TF[PM.cur?PM.cur.tf:PM.tf]||5,byTf=o.mode=='tf';
@@ -2006,7 +2006,7 @@ function htfUI(){const e=$('pm_hc');if(!e)return;htfLoad();const o=HT.o,m=PM_TF[
  row=(l,c,dim)=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;opacity:${dim?.4:1}"><span class="mu" style="font-size:12.5px">${l}</span><span>${c}</span></div>`,
  chk=(id,v,l)=>`<label style="flex-direction:row;display:flex;gap:8px;align-items:center"><input type="checkbox" id="${id}" ${v?'checked':''} onchange="htfSet()"> ${l}</label>`,
  col=(id,v)=>`<input type="color" id="${id}" value="${v}" oninput="htfSet()" style="width:30px;height:22px;padding:0;border:0;background:none;vertical-align:middle">`;
- e.innerHTML=chk('hc_on',o.on,'<b>Show higher-timeframe candles</b> (hollow, drawn over the chart)')+`<div class="mu" style="margin:6px 0 2px">Which higher timeframes${byTf?' and their border colour':''}</div>`+HT_TF.map(h=>{const ok=h>m&&h%m==0;return `<div style="display:flex;align-items:center;gap:8px;opacity:${ok?1:.4}"><input type="checkbox" id="hc_t${h}" ${o.tf[h]?'checked':''} ${ok?'':'disabled'} onchange="htfSet()"><span style="width:30px">${HT_NM[h]}</span><span style="opacity:${byTf?1:.35}">${col('hc_c'+h,o.col[h])}</span><span class="mu" style="font-size:11px">${ok?(byTf?'border colour':'colour not used (colouring by direction)'):'needs a lower chart timeframe'}</span></div>`}).join('')
+ e.innerHTML=chk('hc_on',o.on,'<b>Show higher-timeframe candles</b> (hollow, drawn over the chart)')+`<div class="mu" style="margin:6px 0 2px">Which higher timeframes${byTf?', border colour':''} and high / low wick (each one separately)</div>`+HT_TF.map(h=>{const ok=h>m&&h%m==0;return `<div style="display:flex;align-items:center;gap:8px;opacity:${ok?1:.4}"><input type="checkbox" id="hc_t${h}" ${o.tf[h]?'checked':''} ${ok?'':'disabled'} onchange="htfSet()"><span style="width:30px">${HT_NM[h]}</span><span style="opacity:${byTf?1:.35}">${col('hc_c'+h,o.col[h])}</span><label style="flex-direction:row;display:flex;gap:4px;align-items:center;margin-left:4px" title="Draw the high and low wick of this timeframe's candle"><input type="checkbox" id="hc_k${h}" ${o.wk[h]?'checked':''} ${ok?'':'disabled'} onchange="htfSet()"> wick</label><span class="mu" style="font-size:11px">${ok?'':'needs a lower chart timeframe'}</span></div>`}).join('')
  +`<div style="border-top:1px solid #232938;margin:8px 0 4px"></div>`
  +row('Border colour comes from',sel('hc_mode',[['tf','The timeframe (colours above)'],['dir','Direction (up / down)']],o.mode,'htfSet(1)'))
  +row(byTf?'Inside tint: up / down colour':'Up colour / down colour',col('hc_up',o.up)+' '+col('hc_dn',o.dn))
@@ -2017,9 +2017,9 @@ function htfUI(){const e=$('pm_hc');if(!e)return;htfLoad();const o=HT.o,m=PM_TF[
  +row('Closed candles',sel('hc_fade',[[1,'Full strength'],[0.6,'Faded'],[0.35,'Very faded'],[0.2,'Barely visible']],o.fade))
  +row('Body width',sel('hc_bw',[[100,'Full period'],[80,'80%'],[60,'60%'],[40,'40%'],[25,'25%']],o.bw))
  +row('Labels',sel('hc_lbl',[[0,'None'],[1,'Forming candle only'],[2,'Every candle']],o.lbl))
- +chk('hc_wick',o.wick,'High / low wick')+chk('hc_range',o.range,'Faint box around the full high to low range')+chk('hc_open',o.open,'Dotted line from the forming candle\'s open')+chk('hc_left',o.left,'Show time left to close on the forming candle')
+ +chk('hc_range',o.range,'Faint box around the full high to low range')+chk('hc_open',o.open,'Dotted line from the forming candle\'s open')+chk('hc_left',o.left,'Show time left to close on the forming candle')
  +`<div style="margin-top:8px"><button onclick="htfReset()">Reset to defaults</button></div>`}
-function htfSet(redraw){const o=HT.o,g=i=>$(i),on=i=>g(i)&&g(i).checked?1:0;o.ver=2;o.on=on('hc_on');HT_TF.forEach(h=>{if(!g('hc_t'+h).disabled)o.tf[h]=on('hc_t'+h);o.col[h]=g('hc_c'+h).value});o.mode=g('hc_mode').value;o.up=g('hc_up').value;o.dn=g('hc_dn').value;o.w=+g('hc_w').value;o.ls=g('hc_ls').value;o.fill=+g('hc_fill').value;o.fade=+g('hc_fade').value;o.bw=+g('hc_bw').value;o.n=+g('hc_n').value;o.lbl=+g('hc_lbl').value;['wick','left','open','range'].forEach(k=>{o[k]=on('hc_'+k)});htfSave();DR.dirty=1;if(redraw)htfUI()}
+function htfSet(redraw){const o=HT.o,g=i=>$(i),on=i=>g(i)&&g(i).checked?1:0;o.ver=2;o.on=on('hc_on');HT_TF.forEach(h=>{if(!g('hc_t'+h).disabled)o.tf[h]=on('hc_t'+h);o.col[h]=g('hc_c'+h).value;if(g('hc_k'+h)&&!g('hc_k'+h).disabled)o.wk[h]=on('hc_k'+h)});o.mode=g('hc_mode').value;o.up=g('hc_up').value;o.dn=g('hc_dn').value;o.w=+g('hc_w').value;o.ls=g('hc_ls').value;o.fill=+g('hc_fill').value;o.fade=+g('hc_fade').value;o.bw=+g('hc_bw').value;o.n=+g('hc_n').value;o.lbl=+g('hc_lbl').value;['left','open','range'].forEach(k=>{o[k]=on('hc_'+k)});htfSave();DR.dirty=1;if(redraw)htfUI()}
 function htfReset(){const c=HT.o.col;HT.o={...htfDef(),col:{...c}};htfSave();htfUI();DR.dirty=1}
 function htfU(u,h){const k=Math.floor(u/3600),nc=HT.nc[k]??=off(PM_NY,k*3600000),s=h*60;return Math.floor((u+nc-64800)/s)*s+64800-nc}
 function htfGroups(D,h,lo,hi){let a=lo;while(a>0&&htfU(D[a-1].u,h)==htfU(D[a].u,h))a--;let b=hi;while(b<D.length-1&&htfU(D[b+1].u,h)==htfU(D[b].u,h))b++;
@@ -2034,7 +2034,7 @@ function htfDraw(g,PW,PH){htfLoad();const o=HT.o,C=PM.cur;if(!o.on||!C||!C.data|
    g.globalAlpha=live?1:o.fade;g.strokeStyle=color;g.fillStyle=color;g.lineWidth=o.w;g.setLineDash(dash);
    if(o.range){g.save();g.globalAlpha=g.globalAlpha*.5;g.setLineDash([3,3]);g.lineWidth=1;g.strokeRect(xl,Math.min(yH,yL)+.5,xr-xl,Math.abs(yL-yH));g.restore()}
    if(o.fill>0){g.save();g.globalAlpha=g.globalAlpha*o.fill;g.fillStyle=tint;g.fillRect(xl,top,xr-xl,hgt);g.restore()}
-   if(o.wick){g.beginPath();g.moveTo(sx(cx),yH+.5);g.lineTo(sx(cx),top);g.moveTo(sx(cx),top+hgt);g.lineTo(sx(cx),yL+.5);g.stroke()}
+   if(o.wk[h]){g.beginPath();g.moveTo(sx(cx),yH+.5);g.lineTo(sx(cx),top);g.moveTo(sx(cx),top+hgt);g.lineTo(sx(cx),yL+.5);g.stroke()}
    g.strokeRect(xl,top,xr-xl,hgt);
    if(o.open&&live){g.save();g.globalAlpha=.7;g.setLineDash([2,4]);g.lineWidth=1;g.beginPath();g.moveTo(xl,yO+.5);g.lineTo(PW,yO+.5);g.stroke();g.restore()}
    if((o.lbl==2||(o.lbl==1&&live))||(o.left&&live)){let t=o.lbl==2||(o.lbl==1&&live)?HT_NM[h]+' '+(up?'\u25B2':'\u25BC'):'';if(o.left&&live){const rem=Math.max(0,q.u+h*60-now);if(rem>0&&rem<=h*60)t+=(t?' ':'')+Math.floor(rem/60)+':'+String(rem%60).padStart(2,'0')+' left'}
@@ -2874,7 +2874,7 @@ if __name__ == "__main__":
     if srv is None:
         raise SystemExit("No free port found. Close all black windows and try again.")
     url = f"http://{HOST}:{port}"
-    print(f"MNQ Trade Charts v61 running at {url}  (close this window to stop)")
+    print(f"MNQ Trade Charts v62 running at {url}  (close this window to stop)")
     print("Pictures are saved in:", ROOT)
     if not os.environ.get("PORT"):
         threading.Timer(1, lambda: webbrowser.open(url)).start()
